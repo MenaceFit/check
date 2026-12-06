@@ -104,20 +104,32 @@ run.bat -v run                                                      # journal d�
 2. Au **premier passage**, les annonces déjà en ligne sont mémorisées **sans alerte**. Seules les annonces publiées
    ensuite déclenchent une notification. Pour être alerté aussi des annonces existantes, mets
    `notify_existing_on_start = true`.
-3. Chaque annonce jamais vue est revérifiée côté client : tous les mots-clés doivent être dans le titre
-   (`strict_title_match`), aucun mot exclu, prix dans la fourchette après conversion de devise. Elle est ensuite
-   notifiée et enregistrée dans `ebaywatch.db`.
+3. Chaque annonce jamais vue est revérifiée côté client, car la correspondance d'eBay est lâche : sur eBay.de, l'API
+   renvoie pour « nintendo switch » 182 annonces hors sujet sur 200 (interrupteurs, capteurs…). Tous les mots-clés
+   doivent être dans le titre, mais la comparaison est **tolérante** : accents, majuscules, tirets et espaces ignorés
+   (`PS5` = `PS-5` = `PS 5`, `iPhone15` = `iPhone 15`), noms équivalents reconnus (`PS5` = `PlayStation 5`). La
+   syntaxe eBay est comprise : `(ps5, xbox)` = l'un ou l'autre, `-mot` = exclure, `"phrase exacte"`. Le mode est
+   réglable par recherche (`title_match` : `all`, `any` ou `off`). Puis : aucun mot exclu, prix dans la fourchette
+   après conversion de devise. L'annonce est ensuite notifiée et enregistrée dans `ebaywatch.db`.
 4. La section « Résultats correspondant à moins de mots » d'eBay est ignorée : pas de faux positifs.
-5. **Annonces sponsorisées** : eBay glisse d'anciennes annonces sponsorisées dans les résultats, et le badge
-   « Sponsorisé » ne peut pas servir à les repérer (eBay le place dans toutes les cartes pour piéger les robots).
-   Le bot s'appuie donc sur l'ordre chronologique : une vraie nouveauté apparaît tout en haut. Une annonce inconnue
-   placée sous au moins `sponsored_guard` (3) annonces déjà connues est ignorée.
-6. **Mises en page eBay** : le bot reconnaît les trois mises en page actuelles d'eBay (`s-card`, `search-evo` en
+5. **Rien n'est raté en cas d'afflux** : l'API lit 200 annonces par appel (le maximum, pour le même coût de quota).
+   Si toutes les annonces d'une page sont nouvelles, le bot lit automatiquement les pages suivantes (`max_pages`)
+   jusqu'à retrouver une annonce connue.
+6. **Annonces sponsorisées (lecture des pages uniquement)** : eBay glisse d'anciennes annonces sponsorisées dans ses
+   pages, et le badge « Sponsorisé » ne peut pas servir à les repérer (eBay le met dans toutes les cartes). Une
+   annonce sans date, inconnue et placée sous au moins `sponsored_guard` (3) annonces connues est donc ignorée. Avec
+   l'API, ce filtre ne s'applique pas : les résultats sont datés et strictement chronologiques (vérifié sur 600
+   annonces réelles), et une annonce indexée en retard reste bien détectée.
+7. **Mises en page eBay** : le bot reconnaît les trois mises en page actuelles d'eBay (`s-card`, `search-evo` en
    déploiement sur .co.uk et .com, et l'ancienne `s-item`). Si eBay renomme ses classes CSS, un mode de secours
    repère les annonces par la structure de la page. Il a été testé en renommant toutes les classes des pages de test.
 
-**Intervalle** : 45 à 90 s est le bon compromis. eBay met environ une minute à indexer une nouvelle annonce, donc
-descendre sous 30 s n'apporte rien et augmente le risque de blocage. Le bot espace automatiquement ses requêtes :
+**Délai de détection, mesuré sur l'API réelle (46 nouvelles annonces, eBay.fr / .co.uk / .de)** : eBay ne rend une
+annonce trouvable que **3 à 4,5 minutes après sa création** (minimum 2 min 56, médiane environ 3 min 40). C'est une
+limite d'eBay que rien ne peut contourner en passant par sa recherche. Le bot ajoute au plus un intervalle. Le panneau
+de détail affiche, pour chaque annonce, le délai réel entre sa publication et l'alerte.
+
+**Intervalle** : 30 à 60 s est le bon compromis, vu les ~3,5 min d'indexation d'eBay. Le bot espace automatiquement ses requêtes :
 délai minimal par site, variation aléatoire de ±15 %, 3 requêtes simultanées au maximum. En cas d'erreur, il attend
 de plus en plus longtemps avant de réessayer (jusqu'à 30 min si eBay le bloque).
 
@@ -156,7 +168,7 @@ Pour plus de cibles en temps réel, eBay accorde des quotas plus élevés via so
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest          # 168 tests, ~45 s
+.venv/bin/python -m pytest          # 203 tests, ~45 s
 ```
 
 | Module | Rôle |

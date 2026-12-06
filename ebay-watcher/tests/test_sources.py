@@ -24,7 +24,7 @@ def test_search_url_basic():
     url = build_search_url(search, get_market("fr"), config)
     assert url.startswith("https://www.ebay.fr/sch/i.html?")
     q = _query(url)
-    assert q == {"_nkw": "nintendo switch oled", "_sop": "10", "_ipg": "60", "rt": "nc"}
+    assert q == {"_nkw": "nintendo switch oled", "_sop": "10", "_ipg": "120", "rt": "nc"}
 
 
 def test_search_url_filters_and_currency_conversion():
@@ -222,3 +222,25 @@ def test_api_params_filters():
     assert "buyingOptions:{AUCTION}" in f and "conditions:{NEW}" in f and "priceCurrency:GBP" in f
     assert "price:[" in f and ".." in f
     json.dumps(params)
+
+
+async def test_api_page_size_and_offset():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 7200})
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={"itemSummaries": []})
+
+    source = ApiSource(_api_config(), client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    await source.search(Search.from_dict({"keywords": "x"}), get_market("fr"))
+    await source.search(Search.from_dict({"keywords": "x"}), get_market("fr"), page=2)
+    assert seen[0]["limit"] == "200" and "offset" not in seen[0]
+    assert seen[1]["offset"] == "400"
+    assert source.page_size == 200
+
+
+def test_html_page_param():
+    source = HtmlSource(make_config())
+    assert source.page_size == 120

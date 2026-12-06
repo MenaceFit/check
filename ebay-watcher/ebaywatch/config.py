@@ -62,6 +62,7 @@ class Search:
     condition: Condition = Condition.ALL
     category_id: str = ""
     enabled: bool = True
+    title_match: str = "default"      # "all" words in title, "any" word, "off" (trust eBay), "default" = global
 
     @property
     def key(self) -> str:
@@ -95,6 +96,9 @@ class Search:
         currency = str(data.get("currency", "EUR")).upper()
         if currency not in DEFAULT_RATES_TO_EUR:
             raise ConfigError(f"{name} : devise inconnue {currency}")
+        title_match = str(data.get("title_match", "default") or "default").lower()
+        if title_match not in ("default", "all", "any", "off"):
+            raise ConfigError(f"{name} : title_match doit être default, all, any ou off")
         category = str(data.get("category_id", "") or "").strip()
         if category and not category.isdigit():
             raise ConfigError(f"{name} : category_id doit être un nombre")
@@ -110,6 +114,7 @@ class Search:
             condition=condition,
             category_id=category,
             enabled=bool(data.get("enabled", True)),
+            title_match=title_match,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -129,6 +134,8 @@ class Search:
             d["max_price"] = self.max_price
         if self.category_id:
             d["category_id"] = self.category_id
+        if self.title_match != "default":
+            d["title_match"] = self.title_match
         return d
 
 
@@ -136,7 +143,7 @@ class Search:
 class GeneralSettings:
     interval_seconds: int = 60
     backend: str = "auto"                 # "auto" (api if keys, else html), "html" or "api"
-    results_per_page: int = 60
+    results_per_page: int = 120
     max_concurrency: int = 3
     min_delay_per_host: float = 2.0       # politeness delay between two requests to one host
     request_timeout: float = 20.0
@@ -148,6 +155,7 @@ class GeneralSettings:
     api_daily_limit: int = 5000           # Browse API calls allowed per day (eBay default: 5000)
     max_listing_age_hours: float = 24.0   # API only: never alert on listings created longer ago (0 = off)
     preview_on_start: int = 10            # show the N most recent existing listings per target at start (no alert)
+    max_pages: int = 3                    # extra pages read when a whole page is new (burst) - nothing is missed
     database: str = "ebaywatch.db"
     user_agent: str = ""
 
@@ -193,6 +201,12 @@ class GeneralSettings:
             raise ConfigError("[general] preview_on_start doit être un nombre entier") from None
         if not 0 <= s.preview_on_start <= 60:
             raise ConfigError("[general] preview_on_start doit être entre 0 et 60")
+        try:
+            s.max_pages = int(data.get("max_pages", s.max_pages))
+        except (TypeError, ValueError):
+            raise ConfigError("[general] max_pages doit être un nombre entier") from None
+        if not 1 <= s.max_pages <= 10:
+            raise ConfigError("[general] max_pages doit être entre 1 et 10")
         if s.interval_seconds < MIN_INTERVAL:
             raise ConfigError(f"[general] interval_seconds doit être ≥ {MIN_INTERVAL}")
         if s.results_per_page not in (60, 120, 240):
@@ -215,6 +229,7 @@ class GeneralSettings:
             "api_daily_limit": self.api_daily_limit,
             "max_listing_age_hours": self.max_listing_age_hours,
             "preview_on_start": self.preview_on_start,
+            "max_pages": self.max_pages,
             "database": self.database,
             "user_agent": self.user_agent,
         }

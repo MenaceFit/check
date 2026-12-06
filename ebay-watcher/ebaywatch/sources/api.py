@@ -22,6 +22,7 @@ API_ROOT = "https://api.ebay.com"
 TOKEN_PATH = "/identity/v1/oauth2/token"
 SEARCH_PATH = "/buy/browse/v1/item_summary/search"
 SCOPE = "https://api.ebay.com/oauth/api_scope"
+API_PAGE_SIZE = 200
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -51,7 +52,8 @@ def build_api_params(search: Search, market: Market, config: Config) -> dict[str
         high_s = f"{high * 1.1:.2f}" if high is not None else ""
         filters.append(f"price:[{low_s}..{high_s}]")
         filters.append(f"priceCurrency:{market.currency}")
-    params = {"q": search.keywords, "sort": "newlyListed", "limit": "50"}
+    # 200 = documented maximum: same quota cost as 50, covers bursts of new listings.
+    params = {"q": search.keywords, "sort": "newlyListed", "limit": str(API_PAGE_SIZE)}
     if search.category_id:
         params["category_ids"] = search.category_id
     if filters:
@@ -115,8 +117,14 @@ class ApiSource:
             self._token_expiry = time.monotonic() + float(payload.get("expires_in", 7200))
             return self._token
 
-    async def search(self, search: Search, market: Market) -> list[Listing]:
+    @property
+    def page_size(self) -> int:
+        return API_PAGE_SIZE
+
+    async def search(self, search: Search, market: Market, page: int = 0) -> list[Listing]:
         params = build_api_params(search, market, self.config)
+        if page:
+            params["offset"] = str(page * API_PAGE_SIZE)
         for attempt in range(2):
             token = await self._get_token(force=attempt > 0)
             try:

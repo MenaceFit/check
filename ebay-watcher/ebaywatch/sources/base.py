@@ -24,7 +24,7 @@ class BlockedSourceError(SourceError):
 class Source(Protocol):
     name: str
 
-    async def search(self, search: Search, market: Market) -> list[Listing]:
+    async def search(self, search: Search, market: Market, page: int = 0) -> list[Listing]:
         """Return the most recent listings for ``search`` on ``market``, newest first."""
         ...
 

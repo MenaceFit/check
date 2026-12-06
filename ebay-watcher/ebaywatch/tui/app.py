@@ -28,6 +28,14 @@ from .screens import ApiSetupScreen, ConfirmScreen, SearchFormScreen, SettingsSc
 FEED_LIMIT = 500
 
 
+def _detection_delay(listing: Listing) -> str:
+    """Time between publication on eBay and detection by the bot (API listings only)."""
+    if listing.preexisting or listing.created_at is None:
+        return "—"
+    seconds = max(0, int((listing.found_at - listing.created_at).total_seconds()))
+    return f"détectée {seconds // 60} min {seconds % 60:02d} s après publication"
+
+
 def relative_age(moment: datetime | None) -> str:
     if moment is None:
         return "—"
@@ -241,6 +249,7 @@ class EbayWatchApp(App[None]):
             ("Site", f"eBay {market.name}"),
             ("Recherche", listing.search_name),
             ("Publiée", relative_age(listing.created_at) if listing.created_at else "—"),
+            ("Délai", _detection_delay(listing)),
             ("Détectée", "au lancement (aperçu)" if listing.preexisting
              else listing.found_at.astimezone().strftime("%d/%m %H:%M:%S")),
         ]

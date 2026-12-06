@@ -80,8 +80,14 @@ class HtmlSource:
             "Upgrade-Insecure-Requests": "1",
         }
 
-    async def search(self, search: Search, market: Market) -> list[Listing]:
+    @property
+    def page_size(self) -> int:
+        return self.config.general.results_per_page
+
+    async def search(self, search: Search, market: Market, page: int = 0) -> list[Listing]:
         url = build_search_url(search, market, self.config, self._override.get(market.code))
+        if page:
+            url += f"&_pgn={page + 1}"
         try:
             response = await self._client.get(url, headers=self._headers(market))
         except httpx.TimeoutException as exc:

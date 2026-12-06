@@ -92,6 +92,7 @@ async def test_add_search_via_form_writes_config(tmp_path):
         form.query_one("#f-max", Input).value = "350,5"
         form.query_one("#f-exclude", Input).value = "notice, boite abîmée"
         form.query_one("#f-condition", Select).value = "new"
+        form.query_one("#f-title-match", Select).value = "any"
         await pilot.press("ctrl+s")
         await settle(pilot)
         assert not isinstance(app.screen, SearchFormScreen)
@@ -104,6 +105,7 @@ async def test_add_search_via_form_writes_config(tmp_path):
     assert lego.max_price == 350.5 and lego.min_price is None
     assert lego.exclude == ["notice", "boite abîmée"]
     assert lego.condition.value == "new"
+    assert lego.title_match == "any"
     assert len(saved.searches) == 3
 
 

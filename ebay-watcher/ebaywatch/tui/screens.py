@@ -15,6 +15,12 @@ from ..markets import MARKETS
 BUYING_OPTIONS = [("Tous formats", "all"), ("Achat immédiat", "bin"), ("Enchères", "auction")]
 CONDITION_OPTIONS = [("Tous états", "all"), ("Neuf", "new"), ("Occasion", "used")]
 CURRENCY_OPTIONS = [(c, c) for c in DEFAULT_RATES_TO_EUR]
+TITLE_MATCH_OPTIONS = [
+    ("Réglage global (par défaut)", "default"),
+    ("Tous les mots dans le titre", "all"),
+    ("Au moins un mot dans le titre", "any"),
+    ("Pas de filtre titre (eBay seul)", "off"),
+]
 
 
 def _fmt_number(value: float | None) -> str:
@@ -70,7 +76,7 @@ class SearchFormScreen(ModalScreen[Search | None]):
             yield Static(title, classes="dialog-title")
             yield Label("Nom (affiché dans les alertes)")
             yield Input(value=s.name if s else "", placeholder="ex : Switch OLED pas chère", id="f-name")
-            yield Label("Mots-clés eBay *  (syntaxe eBay acceptée : -mot, \"phrase exacte\")")
+            yield Label("Mots-clés eBay *  (syntaxe : -mot pour exclure, \"phrase exacte\", (ps5, xbox) = l'un ou l'autre)")
             yield Input(value=s.keywords if s else "", placeholder="ex : nintendo switch oled", id="f-keywords")
             yield Label("Pays à surveiller *  (Espace pour cocher)")
             yield SelectionList[str](
@@ -102,6 +108,9 @@ class SearchFormScreen(ModalScreen[Search | None]):
                 with VerticalScroll(classes="col"):
                     yield Label("Catégorie eBay (n°, optionnel)")
                     yield Input(value=s.category_id if s else "", placeholder="ex : 139971", id="f-category")
+            yield Label("Correspondance du titre (tolérante : PS5 = PS 5 = PlayStation 5)")
+            yield Select(TITLE_MATCH_OPTIONS, value=s.title_match if s else "default", allow_blank=False,
+                         id="f-title-match")
             with Horizontal(classes="row switch-row"):
                 yield Label("Active ")
                 yield Switch(value=s.enabled if s else True, id="f-enabled")
@@ -133,6 +142,7 @@ class SearchFormScreen(ModalScreen[Search | None]):
             "condition": self.query_one("#f-condition", Select).value,
             "category_id": self.query_one("#f-category", Input).value.strip(),
             "enabled": self.query_one("#f-enabled", Switch).value,
+            "title_match": self.query_one("#f-title-match", Select).value,
         }
         search = Search.from_dict(data)
         if search.key in self.existing:

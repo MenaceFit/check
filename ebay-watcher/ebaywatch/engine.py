@@ -173,11 +173,37 @@ class Engine:
             self.requests += 1
             try:
                 listings = await self.source.search(target.search, target.market)
+                listings = await self._follow_pages(target, listings)
             finally:
                 target.last_duration = time.monotonic() - started
                 target.checks += 1
                 target.last_check = datetime.now(timezone.utc)
         return self._process(target, listings)
+
+    async def _follow_pages(self, target: Target, listings: list[Listing]) -> list[Listing]:
+        """If EVERY listing of a full page is new (burst, or long pause), read the next pages
+        until a known listing shows up, so that no new listing is ever skipped."""
+        page_size = getattr(self.source, "page_size", 0)
+        max_pages = self.config.general.max_pages
+        key = target.search.key
+        if max_pages <= 1 or not page_size or len(listings) < page_size:
+            return listings
+        if not self.store.is_baselined(key, target.market.code):
+            return listings                      # first run: page 1 is enough for the baseline
+        seen_ids = {item.item_id for item in listings}
+        if len(self.store.unseen(key, seen_ids)) < len(seen_ids):
+            return listings                      # page 1 already reaches known listings
+        for page in range(1, max_pages):
+            await self.limiter.wait(target.market.host)
+            self.requests += 1
+            more = [item for item in await self.source.search(target.search, target.market, page=page)
+                    if item.item_id not in seen_ids]
+            listings.extend(more)
+            seen_ids.update(item.item_id for item in more)
+            if len(more) < page_size or len(self.store.unseen(key, [m.item_id for m in more])) < len(more):
+                break
+        self._log("info", f"{target.label} : afflux d'annonces, {len(listings)} lues sur plusieurs pages")
+        return listings
 
     def _process(self, target: Target, listings: list[Listing]) -> list[Listing]:
         search = target.search
@@ -211,7 +237,9 @@ class Engine:
             known_above = 0
             for item in listings:
                 if item.item_id in unseen:
-                    if known_above >= guard:
+                    # Dated listings (official API) are strictly ordered and never sponsored:
+                    # a late-indexed one must not be mistaken for a sponsored insertion.
+                    if known_above >= guard and item.created_at is None:
                         buried.add(item.item_id)
                 else:
                     known_above += 1

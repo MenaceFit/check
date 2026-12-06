@@ -23,15 +23,23 @@ api_daily_limit = 5000
 # publiée il y a plus de N heures (0 = désactivé).
 max_listing_age_hours = 24
 
-# Nombre d'annonces lues par page (60, 120 ou 240). 60 suffit pour du temps réel.
-results_per_page = 60
+# Nombre d'annonces lues par page en mode « pages eBay » (60, 120 ou 240).
+# (L'API officielle lit toujours 200 annonces par appel.)
+results_per_page = 120
+
+# Si TOUTES les annonces d'une page sont nouvelles (afflux, ou bot arrêté un moment),
+# le bot lit les pages suivantes jusqu'à retrouver une annonce connue : rien n'est raté.
+max_pages = 3
 
 # Requêtes simultanées max et délai minimal entre 2 requêtes vers le même site.
 max_concurrency = 3
 min_delay_per_host = 2.0
 request_timeout = 20.0
 
-# true = TOUS les mots-clés doivent apparaître dans le titre (évite le bruit d'eBay).
+# true = tous les mots-clés doivent être dans le titre (recommandé : l'API d'eBay renvoie
+# aussi des annonces ne contenant qu'UN des mots). La comparaison est tolérante :
+# accents, majuscules, tirets et espaces ignorés (PS5 = PS-5 = PS 5, iPhone15 = iPhone 15)
+# et noms équivalents reconnus (PS5 = PlayStation 5). Réglable par recherche (title_match).
 strict_title_match = true
 
 # false = au démarrage, les annonces déjà en ligne sont mémorisées sans alerte ;
@@ -79,7 +87,9 @@ chat_id = ""
 #  condition : all | new | used
 #  min_price / max_price : dans la devise « currency » (convertie pour chaque pays)
 #  exclude : mots qui font ignorer une annonce s'ils sont dans le titre
-#  keywords accepte aussi la syntaxe eBay : -mot pour exclure, "phrase exacte"
+#  keywords accepte la syntaxe eBay : -mot pour exclure, "phrase exacte",
+#           (ps5, xbox) pour accepter l'un OU l'autre
+#  title_match : all (tous les mots dans le titre, défaut) | any (au moins un) | off (eBay seul)
 # ----------------------------------------------------------------------------
 
 [[searches]]

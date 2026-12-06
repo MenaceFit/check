@@ -318,3 +318,70 @@ async def test_start_preview_can_be_disabled():
     source.pages["fr"] = [L("1")]
     await engine.check_target(engine.targets[0])
     assert not any(isinstance(e, ExistingListings) for e in events)
+
+
+class PagedSource(FakeSource):
+    """Fake source with pagination (newest first across pages)."""
+
+    page_size = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.all_items: list[Listing] = []
+        self.pages_requested: list[int] = []
+
+    async def search(self, search, market, page: int = 0):
+        self.pages_requested.append(page)
+        chunk = self.all_items[page * self.page_size:(page + 1) * self.page_size]
+        return [Listing(**{**l.to_dict(), "found_at": l.found_at, "created_at": l.created_at}) for l in chunk]
+
+
+async def test_burst_reads_following_pages_until_known_listing():
+    config = make_config()
+    source = PagedSource()
+    dispatcher = RecordingDispatcher()
+    engine = Engine(config, source, Store(":memory:"), dispatcher, interval=1, min_delay_per_host=0, jitter=0)
+    target = engine.targets[0]
+    source.all_items = [L(str(i)) for i in (3, 2, 1)]
+    await engine.check_target(target)                                   # baseline (1 page)
+    assert source.pages_requested == [0]
+    # 7 new listings arrive at once: more than one page (page size 3)
+    source.all_items = [L(str(i)) for i in range(10, 3, -1)] + [L("3"), L("2"), L("1")]
+    source.pages_requested.clear()
+    new = await engine.check_target(target)
+    assert sorted(int(l.item_id) for l in new) == list(range(4, 11))     # nothing missed
+    assert source.pages_requested == [0, 1, 2]                          # stopped once known listings appeared
+
+
+async def test_no_extra_page_when_first_page_reaches_known_listings():
+    config = make_config()
+    source = PagedSource()
+    engine = Engine(config, source, Store(":memory:"), None, interval=1, min_delay_per_host=0, jitter=0)
+    target = engine.targets[0]
+    source.all_items = [L("3"), L("2"), L("1")]
+    await engine.check_target(target)
+    source.all_items = [L("4"), L("3"), L("2"), L("1")]
+    source.pages_requested.clear()
+    assert [l.item_id for l in await engine.check_target(target)] == ["4"]
+    assert source.pages_requested == [0]
+
+
+async def test_dated_late_listing_is_not_mistaken_for_sponsored():
+    from datetime import datetime, timedelta, timezone
+
+    engine, source, dispatcher, _ = make_engine()
+    target = engine.targets[0]
+    now = datetime.now(timezone.utc)
+
+    def dated(i, minutes_ago):
+        item = L(str(i))
+        item.created_at = now - timedelta(minutes=minutes_ago)
+        return item
+
+    source.pages["fr"] = [dated(i, 30 - i) for i in (5, 4, 3, 2, 1)]
+    await engine.check_target(target)
+    # "99" was created before 6,7,8 but indexed late: it shows up below 3+ known listings
+    source.pages["fr"] = [dated(8, 1), dated(7, 2), dated(6, 3), dated(5, 25), dated(4, 26), dated(3, 27),
+                          dated(99, 10), dated(2, 28)]
+    new = await engine.check_target(target)
+    assert sorted(l.item_id for l in new) == ["6", "7", "8", "99"]
