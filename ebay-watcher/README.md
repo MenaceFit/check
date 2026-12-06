@@ -45,6 +45,7 @@ run.bat           (ou ./run.sh)
 | `O` / Entrée | ouvrir l'annonce sélectionnée dans le navigateur (onglet ①) |
 | `P` | paramètres : intervalle, Discord, Telegram… |
 | `K` | clés de l'API officielle eBay (assistant + vérification) |
+| `N` | envoyer une notification de test (Discord / Telegram) |
 | `R` | recharger `config.toml` après une modification à la main |
 | `1` `2` `3` | onglets Annonces / Recherches / Journal |
 | `Q` | quitter |
@@ -152,7 +153,7 @@ Pour plus de cibles en temps réel, eBay accorde des quotas plus élevés via so
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest          # 160 tests, ~40 s
+.venv/bin/python -m pytest          # 164 tests, ~45 s
 ```
 
 | Module | Rôle |

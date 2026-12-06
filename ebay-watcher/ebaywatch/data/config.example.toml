@@ -19,6 +19,10 @@ backend = "auto"
 # L'intervalle est automatiquement allongé pour ne jamais le dépasser.
 api_daily_limit = 5000
 
+# Avec l'API, eBay donne la date exacte de mise en ligne : aucune alerte pour une annonce
+# publiée il y a plus de N heures (0 = désactivé).
+max_listing_age_hours = 24
+
 # Nombre d'annonces lues par page (60, 120 ou 240). 60 suffit pour du temps réel.
 results_per_page = 60
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,6 +146,7 @@ class GeneralSettings:
     # (eBay sorts by newest first): it is a sponsored/promoted insertion. 0 = disabled.
     sponsored_guard: int = 3
     api_daily_limit: int = 5000           # Browse API calls allowed per day (eBay default: 5000)
+    max_listing_age_hours: float = 24.0   # API only: never alert on listings created longer ago (0 = off)
     database: str = "ebaywatch.db"
     user_agent: str = ""
 
@@ -178,6 +180,12 @@ class GeneralSettings:
             raise ConfigError("[general] api_daily_limit doit être un nombre entier") from None
         if s.api_daily_limit < 100:
             raise ConfigError("[general] api_daily_limit doit être ≥ 100")
+        try:
+            s.max_listing_age_hours = float(data.get("max_listing_age_hours", s.max_listing_age_hours))
+        except (TypeError, ValueError):
+            raise ConfigError("[general] max_listing_age_hours doit être un nombre") from None
+        if s.max_listing_age_hours < 0:
+            raise ConfigError("[general] max_listing_age_hours ne peut pas être négatif")
         if s.interval_seconds < MIN_INTERVAL:
             raise ConfigError(f"[general] interval_seconds doit être ≥ {MIN_INTERVAL}")
         if s.results_per_page not in (60, 120, 240):
@@ -198,9 +206,19 @@ class GeneralSettings:
             "notify_existing_on_start": self.notify_existing_on_start,
             "sponsored_guard": self.sponsored_guard,
             "api_daily_limit": self.api_daily_limit,
+            "max_listing_age_hours": self.max_listing_age_hours,
             "database": self.database,
             "user_agent": self.user_agent,
         }
+
+
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _clean_key(value: object) -> str:
+    """Keys copied from a web page often carry spaces, quotes or invisible characters."""
+    text = str(value or "")
+    return re.sub(r"[\s\u200b\u200c\u200d\ufeff\"'`]", "", text)
 
 
 @dataclass(slots=True)
@@ -216,6 +234,22 @@ class ApiSettings:
     def is_sandbox(self) -> bool:
         """Sandbox App IDs contain "-SBX-": they cannot read real listings."""
         return "-SBX-" in self.client_id.upper()
+
+    def problem(self) -> str | None:
+        """A blocking mistake in the keys (detected locally, before calling eBay), or None."""
+        if not self.configured:
+            return "App ID (Client ID) et Cert ID (Client Secret) sont obligatoires"
+        if self.is_sandbox:
+            return ("Ces clés sont des clés SANDBOX (« -SBX- ») : elles ne voient pas les vraies annonces. "
+                    "Utilise les clés PRODUCTION (App ID contenant « -PRD- »).")
+        if _UUID_RE.fullmatch(self.client_secret):
+            return ("Le secret ressemble au Dev ID (format xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Il faut coller le Cert ID "
+                    "(Client Secret), celui qui commence par « PRD- ».")
+        if self.client_secret == self.client_id:
+            return "Le Cert ID est identique à l'App ID : colle le Cert ID (il commence par « PRD- »)."
+        if "-PRD-" in self.client_secret.upper() and not self.client_secret.upper().startswith("PRD-"):
+            return "App ID et Cert ID semblent inversés : l'App ID contient « -PRD- », le Cert ID commence par « PRD- »."
+        return None
 
 
 @dataclass(slots=True)
@@ -259,8 +293,8 @@ class Config:
         general = GeneralSettings.from_dict(data.get("general", {}) or {})
         api_data = data.get("api", {}) or {}
         api = ApiSettings(
-            client_id=str(api_data.get("client_id", "") or os.environ.get("EBAY_CLIENT_ID", "")).strip(),
-            client_secret=str(api_data.get("client_secret", "") or os.environ.get("EBAY_CLIENT_SECRET", "")).strip(),
+            client_id=_clean_key(api_data.get("client_id", "") or os.environ.get("EBAY_CLIENT_ID", "")),
+            client_secret=_clean_key(api_data.get("client_secret", "") or os.environ.get("EBAY_CLIENT_SECRET", "")),
         )
         if general.backend == "api" and not api.configured:
             raise ConfigError("backend = « api » mais [api] client_id / client_secret sont vides "

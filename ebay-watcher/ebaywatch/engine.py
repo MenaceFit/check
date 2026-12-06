@@ -212,6 +212,12 @@ class Engine:
         for item in reversed(listings):
             if item.item_id not in unseen or item.item_id in buried:
                 continue
+            max_age = self.config.general.max_listing_age_hours
+            if max_age and item.created_at is not None:
+                age_hours = (datetime.now(timezone.utc) - item.created_at).total_seconds() / 3600
+                if age_hours > max_age:
+                    log.debug("%s skipped %s: listed %.1f h ago", target.label, item.item_id, age_hours)
+                    continue
             decision = flt.check(item)
             if not decision.accepted:
                 log.debug("%s rejected %s: %s", target.label, item.item_id, decision.reason)

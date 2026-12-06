@@ -16,7 +16,26 @@ TabPane {
     padding: 0;
 }
 
-#feed-table, #search-table {
+#feed-split {
+    height: 1fr;
+}
+
+#feed-table {
+    width: 2fr;
+    height: 1fr;
+}
+
+#detail {
+    width: 1fr;
+    min-width: 34;
+    height: 1fr;
+    padding: 1 2;
+    border-left: solid $primary;
+    background: $boost;
+    overflow-y: auto;
+}
+
+#search-table {
     height: 1fr;
 }
 

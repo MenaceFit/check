@@ -40,6 +40,8 @@ def build_runtime(
 ) -> Runtime:
     store = store or Store(config.database_path)
     source = source or create_source(config)
+    if getattr(source, "name", "") == "api" and getattr(source, "on_call", None) is None:
+        source.on_call = store.add_api_calls
     http = httpx.AsyncClient(timeout=httpx.Timeout(15.0))
     dispatcher = Dispatcher(build_notifiers(config.notifications, http), on_error=on_notify_error)
     engine = Engine(config, source, store, dispatcher, on_event=on_event)

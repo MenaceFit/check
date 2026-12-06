@@ -168,7 +168,8 @@ def api_item(item_id: str, title: str, price: str = "150.00", currency: str = "E
         "image": {"imageUrl": f"https://i.ebayimg.com/images/g/{item_id}/s-l225.jpg"},
         "itemWebUrl": f"https://www.ebay.fr/itm/{item_id}?tracking=1",
         "buyingOptions": ["FIXED_PRICE"], "condition": "Occasion",
-        "itemCreationDate": "2026-11-23T10:00:00.000Z",
+        "itemCreationDate": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        .strftime("%Y-%m-%dT%H:%M:%S.000Z"),
         "shippingOptions": [{"shippingCost": {"value": "5.00", "currency": currency}}],
         **extra,
     }

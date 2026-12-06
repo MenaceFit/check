@@ -156,3 +156,62 @@ def test_doctor_blocked_points_to_setup_api(cfg, fake_ebay, monkeypatch, capsys)
     assert cli.main(["-f", str(cfg), "doctor", "-c", "fr"]) == 2
     out = capsys.readouterr().out
     assert "BLOQUÉ" in out and "setup-api" in out
+
+
+# ------------------------------------------------------------ key validation & age filter & quota
+# (all keys below are fake values with the real format)
+FAKE_DEV_ID = "11111111-2222-4333-8444-555555555555"
+FAKE_CERT_ID = "PRD-aaaaaaaaaaaa-bbbb-cccc-dddd-eeee"
+
+
+@pytest.mark.parametrize("client_id,secret,expected", [
+    ("Me-x-PRD-1-a", FAKE_DEV_ID, "Dev ID"),                    # Dev ID pasted instead of the Cert ID
+    ("PRD-aaaaaaaaaaaa-bbbb", "Me-x-PRD-1-a", "inversés"),       # swapped fields
+    ("Me-x-SBX-1-a", "SBX-123", "SANDBOX"),
+    ("Me-x-PRD-1-a", "Me-x-PRD-1-a", "identique"),
+])
+def test_key_mistakes_detected_locally(client_id, secret, expected):
+    config = Config.from_dict({"api": {"client_id": client_id, "client_secret": secret}})
+    assert expected in (config.api.problem() or "")
+    with pytest.raises(ValueError, match=expected):
+        ApiSource(config)
+
+
+def test_keys_are_cleaned_of_copy_paste_noise():
+    config = Config.from_dict({"api": {"client_id": "  Me-x-PRD-1-a​ ",
+                                       "client_secret": f'"{FAKE_CERT_ID}"\n'}})
+    assert config.api.client_id == "Me-x-PRD-1-a"
+    assert config.api.client_secret == FAKE_CERT_ID
+    assert config.api.problem() is None
+
+
+async def test_old_api_listings_are_never_alerted(fake_ebay):
+    config = api_config()
+    fake_ebay.api_items["EBAY_FR"] = [api_item("226000000001", "Switch OLED")]
+    source = ApiSource(config, api_root=fake_ebay.base_url)
+    engine = Engine(config, source, Store(":memory:"), None, interval=0.1, min_delay_per_host=0, jitter=0)
+    fr = engine.targets[0]
+    await engine.check_target(fr)                                         # baseline
+    fake_ebay.api_items["EBAY_FR"] = [
+        api_item("226000000003", "Switch OLED fraîche"),
+        api_item("226000000002", "Switch OLED remise en avant", itemCreationDate="2026-01-01T10:00:00.000Z"),
+        api_item("226000000001", "Switch OLED"),
+    ]
+    new = await engine.check_target(fr)
+    await source.aclose()
+    assert [l.item_id for l in new] == ["226000000003"]
+
+
+async def test_api_calls_are_counted_and_persisted(fake_ebay, tmp_path):
+    from ebaywatch.runtime import build_runtime
+
+    config = api_config()
+    config.path = tmp_path / "config.toml"
+    fake_ebay.api_items["EBAY_FR"] = [api_item("226000000001", "Switch OLED")]
+    store = Store(tmp_path / "db.sqlite")
+    rt = build_runtime(config, store=store, source=ApiSource(config, api_root=fake_ebay.base_url))
+    await rt.engine.run_once()
+    await rt.aclose()
+    assert store.api_calls_today() == 2                                   # FR + DE
+    store.close()
+    assert Store(tmp_path / "db.sqlite").api_calls_today() == 2           # survives a restart

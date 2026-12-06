@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS listings (
     UNIQUE (search_key, item_id)
 );
 CREATE INDEX IF NOT EXISTS idx_listings_found ON listings(found_at DESC);
+
+CREATE TABLE IF NOT EXISTS api_usage (
+    day   TEXT PRIMARY KEY,
+    calls INTEGER NOT NULL
+) WITHOUT ROWID;
 """
 
 
@@ -143,6 +148,27 @@ class Store:
     def count_listings(self) -> int:
         with self._lock:
             return self._conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
+
+    # ------------------------------------------------------------ API quota
+    @staticmethod
+    def _today() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def add_api_calls(self, count: int = 1) -> int:
+        """Record API calls for today (UTC) and return today's total."""
+        day = self._today()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO api_usage(day, calls) VALUES (?, ?) "
+                "ON CONFLICT(day) DO UPDATE SET calls = calls + excluded.calls",
+                (day, count),
+            )
+            return self._conn.execute("SELECT calls FROM api_usage WHERE day=?", (day,)).fetchone()[0]
+
+    def api_calls_today(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT calls FROM api_usage WHERE day=?", (self._today(),)).fetchone()
+        return row[0] if row else 0
 
     # ----------------------------------------------------------- maintenance
     def reset_search(self, search_key: str) -> None:

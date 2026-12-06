@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import webbrowser
 from collections import deque
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from rich.text import Text
@@ -12,6 +13,7 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.message import Message
+from textual.containers import Horizontal
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
 
 from ..config import Config, ConfigError, Search
@@ -24,6 +26,19 @@ from ..store import Store
 from .screens import ApiSetupScreen, ConfirmScreen, SearchFormScreen, SettingsScreen
 
 FEED_LIMIT = 500
+
+
+def relative_age(moment: datetime | None) -> str:
+    if moment is None:
+        return "—"
+    seconds = (datetime.now(timezone.utc) - moment).total_seconds()
+    if seconds < 60:
+        return "< 1 min"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h {int(seconds % 3600 // 60):02d}"
+    return moment.astimezone().strftime("%d/%m")
 
 _STATE_STYLE = {
     TargetState.PENDING: "dim",
@@ -48,15 +63,15 @@ class EbayWatchApp(App[None]):
     CSS_PATH = "app.tcss"
 
     BINDINGS = [
-        Binding("s", "toggle_engine", "Démarrer/Arrêter"),
+        Binding("s", "toggle_engine", "Marche/Arrêt"),
         Binding("a", "add_search", "Ajouter"),
         Binding("e", "edit_search", "Modifier"),
-        Binding("d", "delete_search", "Supprimer"),
-        Binding("t", "toggle_search", "Activer/Désact."),
-        Binding("o", "open_listing", "Ouvrir annonce"),
-        Binding("p", "settings", "Paramètres"),
+        Binding("d", "delete_search", "Suppr."),
+        Binding("t", "toggle_search", "Activer"),
+        Binding("o", "open_listing", "Ouvrir"),
+        Binding("p", "settings", "Réglages"),
         Binding("k", "api_setup", "Clés API"),
-        Binding("r", "reload", "Recharger fichier"),
+        Binding("r", "reload", "Recharger", show=False),
         Binding("n", "test_notifications", "Tester notifs", show=False),
         Binding("1", "show_tab('feed')", "Annonces", show=False),
         Binding("2", "show_tab('searches')", "Recherches", show=False),
@@ -83,7 +98,9 @@ class EbayWatchApp(App[None]):
         yield Static("", id="status")
         with TabbedContent(initial="feed"):
             with TabPane("① Annonces", id="feed"):
-                yield DataTable(id="feed-table", cursor_type="row", zebra_stripes=True)
+                with Horizontal(id="feed-split"):
+                    yield DataTable(id="feed-table", cursor_type="row", zebra_stripes=True)
+                    yield Static(id="detail", markup=False)
             with TabPane("② Recherches", id="searches"):
                 yield DataTable(id="search-table", cursor_type="row", zebra_stripes=True)
                 yield Static(
@@ -98,13 +115,12 @@ class EbayWatchApp(App[None]):
 
     def on_mount(self) -> None:
         feed = self.query_one("#feed-table", DataTable)
-        feed.add_column("Heure", width=8, key="time")
-        feed.add_column("Pays", width=5, key="country")
-        feed.add_column("Recherche", width=16, key="search")
-        feed.add_column("Titre", width=60, key="title")
-        feed.add_column("Prix", width=13, key="price")
-        feed.add_column("Livraison", width=22, key="shipping")
-        feed.add_column("Type", width=10, key="type")
+        feed.add_column("Publiée", width=9, key="age")
+        feed.add_column("Pays", width=4, key="country")
+        feed.add_column("Recherche", width=14, key="search")
+        feed.add_column("Titre", width=48, key="title")
+        feed.add_column("Prix", width=12, key="price")
+        feed.add_column("Type", width=8, key="type")
 
         searches = self.query_one("#search-table", DataTable)
         for label, width in (("Active", 6), ("Nom", 20), ("Mots-clés", 28), ("Pays", 16), ("Prix", 16),
@@ -112,8 +128,8 @@ class EbayWatchApp(App[None]):
             searches.add_column(label, width=width)
 
         targets = self.query_one("#target-table", DataTable)
-        for label, width in (("Cible", 28), ("État", 14), ("Dernier contrôle", 16), ("Annonces", 8),
-                             ("Nouvelles", 9), ("Détail", 60)):
+        for label, width in (("Cible", 26), ("État", 13), ("Dernier contrôle", 16), ("Prochain", 9),
+                             ("Annonces", 8), ("Nouvelles", 9), ("Détail", 60)):
             targets.add_column(label, width=width)
 
         for listing in self.store.recent_listings(FEED_LIMIT):
@@ -121,7 +137,8 @@ class EbayWatchApp(App[None]):
         self._refresh_feed()
         self._refresh_searches()
         self._rebuild_targets()
-        self.set_interval(1.0, self._refresh_status)
+        self.set_interval(1.0, self._tick)
+        self.set_interval(20.0, self._refresh_feed)          # keeps "il y a X min" up to date
         self._log("info", f"Configuration : {self.config.path or '(mémoire)'}")
         if self.autostart and any(s.enabled for s in self.config.searches):
             self.call_after_refresh(self.action_toggle_engine)
@@ -159,6 +176,7 @@ class EbayWatchApp(App[None]):
             Text("   source : API officielle" if self.config.effective_backend == "api" else "   source : pages eBay",
                  style="green" if self.config.effective_backend == "api" else ""),
             Text(f"   toutes les {int(engine.interval) if engine else self.config.general.interval_seconds} s"),
+            *self._quota_parts(),
             Text("   Discord ✓" if n.discord_webhook_url else "   Discord ✗",
                  style="green" if n.discord_webhook_url else "dim"),
             Text("   Telegram ✓" if n.telegram_bot_token and n.telegram_chat_id else "   Telegram ✗",
@@ -166,25 +184,69 @@ class EbayWatchApp(App[None]):
         ]
         self.query_one("#status", Static).update(Text.assemble(*parts))
 
+    def _quota_parts(self) -> list[Text]:
+        if self.config.effective_backend != "api":
+            return []
+        used = self.store.api_calls_today()
+        limit = self.config.general.api_daily_limit
+        ratio = used / limit if limit else 0
+        style = "bold red" if ratio >= 0.95 else "yellow" if ratio >= 0.8 else "dim"
+        return [Text(f"   API {used}/{limit}", style=style)]
+
+    def _tick(self) -> None:
+        self._refresh_status()
+        self._refresh_targets()
+
     def _refresh_feed(self) -> None:
         table = self.query_one("#feed-table", DataTable)
         cursor = table.cursor_row
         table.clear()
         for index, listing in enumerate(reversed(self.feed)):
-            market = get_market(listing.market)
-            kind = "Enchère" if listing.is_auction else "Achat imm."
+            kind = Text("Enchère", style="magenta") if listing.is_auction else Text("Achat")
             table.add_row(
-                listing.found_at.astimezone().strftime("%H:%M:%S"),
-                market.code.upper(),
+                Text(relative_age(listing.created_at or listing.found_at), style="cyan"),
+                listing.market.upper(),
                 Text(listing.search_name),
                 Text(listing.title),
                 Text(listing.display_price, style="bold"),
-                Text(listing.shipping_text),
                 kind,
                 key=str(index),
             )
         if table.row_count:
             table.move_cursor(row=min(cursor, table.row_count - 1))
+        self._refresh_detail()
+
+    def _refresh_detail(self) -> None:
+        panel = self.query_one("#detail", Static)
+        listing = self._listing_under_cursor()
+        if listing is None:
+            panel.update(Text.assemble(
+                ("Aucune annonce pour l'instant.\n\n", "bold"),
+                ("Au démarrage, le bot mémorise les annonces déjà en ligne sans alerter : "
+                 "seules les annonces publiées ensuite apparaissent ici.\n\n", ""),
+                ("Les cibles et leur état sont visibles en bas de l'écran.", "dim"),
+            ))
+            return
+        market = get_market(listing.market)
+        rows: list[tuple[str, str]] = [
+            ("Prix", listing.display_price),
+            ("Livraison", listing.shipping_text or "—"),
+            ("Type", ("Enchère" + (f" · {listing.bids} enchère(s)" if listing.bids is not None else ""))
+                     if listing.is_auction else "Achat immédiat"),
+            ("État", listing.subtitle or "—"),
+            ("Lieu", listing.location_text or "—"),
+            ("Site", f"eBay {market.name}"),
+            ("Recherche", listing.search_name),
+            ("Publiée", relative_age(listing.created_at) if listing.created_at else "—"),
+            ("Détectée", listing.found_at.astimezone().strftime("%d/%m %H:%M:%S")),
+        ]
+        parts: list[tuple[str, str] | str] = [(listing.title + "\n\n", "bold")]
+        for label, value in rows:
+            parts.append((f"{label:<10}", "dim"))
+            parts.append((value + "\n", "bold" if label == "Prix" else ""))
+        parts.append(("\n" + listing.url + "\n", "underline cyan"))
+        parts.append(("\nEntrée / O : ouvrir dans le navigateur", "dim"))
+        panel.update(Text.assemble(*parts))
 
     def _refresh_searches(self) -> None:
         table = self.query_one("#search-table", DataTable)
@@ -224,12 +286,21 @@ class EbayWatchApp(App[None]):
     def _refresh_targets(self) -> None:
         table = self.query_one("#target-table", DataTable)
         table.clear()
+        running = self.runtime is not None and self.runtime.engine.running
+        now = time.monotonic()
         for target in self.targets.values():
             last = target.last_check.astimezone().strftime("%H:%M:%S") if target.last_check else "—"
+            if not running:
+                upcoming = "—"
+            elif target.state is TargetState.CHECKING:
+                upcoming = "en cours"
+            else:
+                upcoming = f"{max(0, int(target.next_run - now))} s"
             table.add_row(
                 Text(target.label),
                 Text(target.state.value, style=_STATE_STYLE[target.state]),
                 last,
+                upcoming,
                 str(target.last_count),
                 str(target.new_total),
                 Text(target.message),
@@ -434,6 +505,10 @@ class EbayWatchApp(App[None]):
             webbrowser.open(listing.url, new=2)
         except Exception:  # noqa: BLE001 - fall back to Textual (works over SSH too)
             self.open_url(listing.url)
+
+    @on(DataTable.RowHighlighted, "#feed-table")
+    def _feed_row_highlighted(self) -> None:
+        self._refresh_detail()
 
     @on(DataTable.RowSelected, "#feed-table")
     def _feed_row_selected(self) -> None:

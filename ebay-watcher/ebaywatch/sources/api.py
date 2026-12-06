@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import time
+from collections.abc import Callable
 from datetime import datetime
 
 import httpx
@@ -61,12 +62,11 @@ def build_api_params(search: Search, market: Market, config: Config) -> dict[str
 class ApiSource:
     name = "api"
 
-    def __init__(self, config: Config, client: httpx.AsyncClient | None = None, api_root: str = API_ROOT) -> None:
-        if not config.api.configured:
-            raise ValueError("client_id / client_secret manquants pour le backend API")
-        if config.api.is_sandbox:
-            raise ValueError("Ces clés sont des clés SANDBOX (« -SBX- ») : elles ne voient pas les vraies annonces. "
-                             "Utilise les clés PRODUCTION (App ID contenant « -PRD- »).")
+    def __init__(self, config: Config, client: httpx.AsyncClient | None = None, api_root: str = API_ROOT,
+                 on_call: Callable[[], None] | None = None) -> None:
+        problem = config.api.problem()
+        if problem:
+            raise ValueError(problem)
         self.config = config
         self.api_root = api_root.rstrip("/")
         self._own_client = client is None
@@ -74,6 +74,8 @@ class ApiSource:
         self._token: str | None = None
         self._token_expiry = 0.0
         self._lock = asyncio.Lock()
+        self.on_call = on_call          # called after each search request (quota accounting)
+        self.calls = 0
 
     async def _get_token(self, force: bool = False) -> str:
         async with self._lock:
@@ -98,8 +100,11 @@ class ApiSource:
                     detail = body.get("error_description") or body.get("error") or ""
                 except Exception:  # noqa: BLE001
                     pass
-                hint = ("vérifie l'App ID (client_id) et le Cert ID (client_secret) de ton keyset PRODUCTION, "
-                        "et que le keyset est activé (exemption « Marketplace Account Deletion »)")
+                hint = ("vérifie que tu as collé l'App ID et le Cert ID (commence par « PRD- ») du keyset "
+                        "PRODUCTION, sans espace. Si les clés viennent d'être créées : le keyset doit être activé "
+                        "(developer.ebay.com → Application Keys : pas de mention « disabled » ; sinon Alerts & "
+                        "Notifications → Marketplace Account Deletion → Exempted → « I do not persist eBay data »). "
+                        "L'activation peut prendre quelques minutes à quelques heures")
                 raise SourceError(
                     f"API eBay : identifiants refusés (HTTP {response.status_code}"
                     f"{' — ' + detail if detail else ''}) : {hint}",
@@ -128,6 +133,12 @@ class ApiSource:
                 raise SourceError("API eBay : délai dépassé") from exc
             except httpx.HTTPError as exc:
                 raise SourceError(f"API eBay : erreur réseau ({exc.__class__.__name__})") from exc
+            self.calls += 1
+            if self.on_call is not None:
+                try:
+                    self.on_call()
+                except Exception:  # noqa: BLE001 - accounting must never break a search
+                    pass
             if response.status_code == 401 and attempt == 0:
                 continue   # token expired/revoked: refresh once
             break
