@@ -11,23 +11,26 @@ Autriche, Suisse, Irlande, Pologne, Canada, Australie).
 - Pas de doublons : une annonce visible sur eBay FR et DE ne déclenche qu'une seule alerte
 - Mémoire persistante (SQLite) : un redémarrage ne renvoie pas les anciennes annonces
 
-## Démarrage rapide
+## Démarrage rapide (Windows)
 
-Prérequis : **Python 3.11 ou plus récent** ([python.org](https://www.python.org/downloads/), coche « Add to PATH » sous Windows).
+Le mode d'emploi pas à pas est dans **`LISEZ-MOI.txt`**. En résumé :
 
-| Système | Lancer |
+1. Installe **Python 3.11+** depuis [python.org](https://www.python.org/downloads/) en cochant « Add python.exe to PATH ».
+2. Double-clique sur **`4 - Auto-test.bat`** : il installe tout (environ 1 minute) puis vérifie toute la chaîne sur
+   ton PC. Tu dois voir 10 coches vertes.
+3. Double-clique sur **`2 - Configurer API eBay.bat`** et colle l'App ID et le Cert ID de ton keyset Production
+   (voir la section API plus bas).
+4. Double-clique sur **`1 - Lancer eBay Watcher.bat`**.
+
+| Raccourci | Commande équivalente |
 |---|---|
-| Windows | double-clic sur `run.bat` |
-| macOS / Linux | `./run.sh` |
+| `1 - Lancer eBay Watcher.bat` | `run.bat` |
+| `2 - Configurer API eBay.bat` | `run.bat setup-api` |
+| `3 - Diagnostic connexion eBay.bat` | `run.bat doctor` |
+| `4 - Auto-test.bat` | `run.bat selftest` |
+| `5 - Tester les notifications.bat` | `run.bat test-notify` |
 
-Le premier lancement installe tout automatiquement dans `.venv/` et crée `config.toml`.
-**Commence par lancer le diagnostic**, qui teste en 10 secondes la connexion à chaque pays.
-S'il affiche **BLOQUÉ**, configure l'API officielle (voir plus bas, 5 minutes) : `run.bat setup-api`.
-
-```bat
-run.bat doctor          (Windows)
-./run.sh doctor         (macOS / Linux)
-```
+Sur macOS ou Linux, utilise `bash run.sh` suivi de la commande (`bash run.sh selftest`, `bash run.sh setup-api`…).
 
 ## L'interface
 
@@ -153,7 +156,7 @@ Pour plus de cibles en temps réel, eBay accorde des quotas plus élevés via so
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest          # 164 tests, ~45 s
+.venv/bin/python -m pytest          # 168 tests, ~45 s
 ```
 
 | Module | Rôle |

@@ -17,7 +17,7 @@ from textual.containers import Horizontal
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
 
 from ..config import Config, ConfigError, Search
-from ..engine import Event, LogEvent, NewListing, Target, TargetState, TargetUpdated
+from ..engine import Event, ExistingListings, LogEvent, NewListing, Target, TargetState, TargetUpdated
 from ..markets import get_market
 from ..models import Listing
 from ..notifiers import build_notifiers
@@ -202,13 +202,16 @@ class EbayWatchApp(App[None]):
         cursor = table.cursor_row
         table.clear()
         for index, listing in enumerate(reversed(self.feed)):
-            kind = Text("Enchère", style="magenta") if listing.is_auction else Text("Achat")
+            dim = "dim" if listing.preexisting else ""
+            kind = Text("Enchère", style=f"magenta {dim}") if listing.is_auction else Text("Achat", style=dim)
+            age = (Text("déjà là", style="dim italic") if listing.preexisting and listing.created_at is None
+                   else Text(relative_age(listing.created_at or listing.found_at), style=dim or "cyan"))
             table.add_row(
-                Text(relative_age(listing.created_at or listing.found_at), style="cyan"),
-                listing.market.upper(),
-                Text(listing.search_name),
-                Text(listing.title),
-                Text(listing.display_price, style="bold"),
+                age,
+                Text(listing.market.upper(), style=dim),
+                Text(listing.search_name, style=dim),
+                Text(listing.title, style=dim),
+                Text(listing.display_price, style=f"bold {dim}".strip()),
                 kind,
                 key=str(index),
             )
@@ -222,8 +225,8 @@ class EbayWatchApp(App[None]):
         if listing is None:
             panel.update(Text.assemble(
                 ("Aucune annonce pour l'instant.\n\n", "bold"),
-                ("Au démarrage, le bot mémorise les annonces déjà en ligne sans alerter : "
-                 "seules les annonces publiées ensuite apparaissent ici.\n\n", ""),
+                ("Au démarrage, les annonces déjà en ligne s'affichent en gris (aperçu, sans alerte). "
+                 "Ensuite, chaque nouvelle annonce apparaît en haut, en clair, avec une alerte.\n\n", ""),
                 ("Les cibles et leur état sont visibles en bas de l'écran.", "dim"),
             ))
             return
@@ -238,12 +241,15 @@ class EbayWatchApp(App[None]):
             ("Site", f"eBay {market.name}"),
             ("Recherche", listing.search_name),
             ("Publiée", relative_age(listing.created_at) if listing.created_at else "—"),
-            ("Détectée", listing.found_at.astimezone().strftime("%d/%m %H:%M:%S")),
+            ("Détectée", "au lancement (aperçu)" if listing.preexisting
+             else listing.found_at.astimezone().strftime("%d/%m %H:%M:%S")),
         ]
         parts: list[tuple[str, str] | str] = [(listing.title + "\n\n", "bold")]
         for label, value in rows:
             parts.append((f"{label:<10}", "dim"))
             parts.append((value + "\n", "bold" if label == "Prix" else ""))
+        if listing.preexisting:
+            parts.append(("\nDéjà en ligne au lancement : affichée pour aperçu, pas d'alerte.\n", "italic yellow"))
         parts.append(("\n" + listing.url + "\n", "underline cyan"))
         parts.append(("\nEntrée / O : ouvrir dans le navigateur", "dim"))
         panel.update(Text.assemble(*parts))
@@ -338,6 +344,14 @@ class EbayWatchApp(App[None]):
                         timeout=8, markup=False)
             if self.config.notifications.sound:
                 self.bell()
+        elif isinstance(event, ExistingListings):
+            known = {(l.search_name, l.item_id) for l in self.feed}
+            fresh = [l for l in reversed(event.listings) if (l.search_name, l.item_id) not in known]
+            self.feed.extend(fresh)
+            if fresh:
+                self._refresh_feed()
+                self._log("info", f"{event.target.label} : {len(fresh)} annonce(s) déjà en ligne affichée(s) "
+                                  "en gris (aperçu, pas d'alerte)")
         elif isinstance(event, TargetUpdated):
             self._refresh_targets()
             if (event.target.state is TargetState.BLOCKED and self.config.effective_backend == "html"

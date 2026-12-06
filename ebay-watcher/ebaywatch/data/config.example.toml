@@ -43,6 +43,10 @@ notify_existing_on_start = false
 # (une vraie nouveauté apparaît tout en haut). 3 = bon réglage, 0 = désactivé.
 sponsored_guard = 3
 
+# Au lancement, affiche dans l'interface les N annonces les plus récentes déjà en ligne
+# (en gris, sans alerte) pour voir tout de suite que le bot reçoit bien les annonces. 0 = non.
+preview_on_start = 10
+
 # Base de données (annonces vues + historique), relative à ce fichier.
 database = "ebaywatch.db"
 

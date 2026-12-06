@@ -37,6 +37,7 @@ class Listing:
     created_at: datetime | None = None   # only known with the API backend
     found_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     search_name: str = ""
+    preexisting: bool = False   # shown as a start-up preview: already online, never alerted
 
     def to_dict(self) -> dict:
         d = asdict(self)

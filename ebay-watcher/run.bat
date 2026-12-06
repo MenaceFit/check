@@ -24,8 +24,9 @@ echo [eBay Watcher] Installation terminee.
 
 :run
 ".venv\Scripts\python.exe" -m ebaywatch %*
-if errorlevel 1 pause
-exit /b %errorlevel%
+set "RC=%errorlevel%"
+if not "%RC%"=="0" if not defined EBAYWATCH_NOPAUSE pause
+exit /b %RC%
 
 :nopython
 echo.

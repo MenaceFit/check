@@ -73,7 +73,15 @@ class LogEvent:
     at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-Event = TargetUpdated | NewListing | LogEvent
+@dataclass(slots=True)
+class ExistingListings:
+    """Listings already online at start-up (preview only: not alerted, not stored)."""
+
+    listings: list[Listing]
+    target: Target
+
+
+Event = TargetUpdated | NewListing | ExistingListings | LogEvent
 
 
 class HostLimiter:
@@ -128,6 +136,7 @@ class Engine:
                 self.interval = float(min_interval)
         self._filters = {s.key: ListingFilter(s, config) for s in config.searches}
         self._tasks: list[asyncio.Task] = []
+        self._previewed: set[str] = set()
         self.running = False
         self.requests = 0
         self.new_total = 0
@@ -177,6 +186,8 @@ class Engine:
         target.failures = 0
         ids = [item.item_id for item in listings]
         flt = self._filters.get(key) or ListingFilter(search, self.config)
+
+        self._emit_preview(target, listings, flt)
 
         if not self.store.is_baselined(key, target.market.code):
             self.store.mark_baselined(key, target.market.code)
@@ -243,6 +254,25 @@ class Engine:
         if fresh:
             self._log("info", f"{target.label} : {len(fresh)} nouvelle(s) annonce(s)")
         return fresh
+
+    def _emit_preview(self, target: Target, listings: list[Listing], flt: ListingFilter) -> None:
+        """First successful check of a target in this session: show what is online right now."""
+        limit = self.config.general.preview_on_start
+        if not limit or target.label in self._previewed:
+            return
+        self._previewed.add(target.label)
+        shown: list[Listing] = []
+        for item in listings:                       # newest first
+            if not flt.check(item).accepted:
+                continue
+            copy = Listing(**{**item.to_dict(), "found_at": item.found_at, "created_at": item.created_at})
+            copy.search_name = target.search.name
+            copy.preexisting = True
+            shown.append(copy)
+            if len(shown) >= limit:
+                break
+        if shown:
+            self._emit(ExistingListings(shown, target))
 
     def _backoff(self, target: Target, blocked: bool) -> float:
         target.failures += 1

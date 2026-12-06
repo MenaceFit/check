@@ -1,0 +1,103 @@
+﻿================================================================================
+                       eBAY WATCHER  -  MODE D'EMPLOI (Windows)
+================================================================================
+
+Le bot surveille eBay en continu et t'alerte dès qu'une NOUVELLE annonce
+correspondant à tes mots-clés est publiée (France, Royaume-Uni, Allemagne, etc.).
+
+
+--------------------------------------------------------------------------------
+ ÉTAPE 0 - Installer Python (une seule fois)
+--------------------------------------------------------------------------------
+ 1. Va sur https://www.python.org/downloads/ et télécharge Python 3.12 ou 3.13.
+ 2. Lance l'installateur et COCHE la case « Add python.exe to PATH » en bas
+    de la première fenêtre, puis « Install Now ».
+
+
+--------------------------------------------------------------------------------
+ ÉTAPE 1 - Dézipper
+--------------------------------------------------------------------------------
+ Clic droit sur le zip > « Extraire tout... », par exemple dans Documents.
+ Ne lance rien depuis l'intérieur du zip : extrais-le d'abord.
+
+
+--------------------------------------------------------------------------------
+ ÉTAPE 2 - Vérifier que tout marche sur ton PC   [double-clic]
+--------------------------------------------------------------------------------
+ Double-clique sur :   4 - Auto-test.bat
+
+ Le premier lancement installe tout seul ce qu'il faut (environ 1 minute).
+ Tu dois voir une liste de coches vertes, puis « Tout fonctionne ».
+ (Ce test simule eBay sur ton PC : il prouve que le bot détecte bien
+ les nouvelles annonces et envoie les alertes.)
+
+
+--------------------------------------------------------------------------------
+ ÉTAPE 3 - Brancher l'API officielle eBay (une seule fois)
+--------------------------------------------------------------------------------
+ eBay bloque les programmes qui lisent ses pages (erreur « BLOQUÉ 403 »).
+ L'API officielle est gratuite et n'est jamais bloquée.
+
+ a) Sur https://developer.ebay.com : menu « Application Keys ».
+ b) Vérifie que ton keyset PRODUCTION n'est PAS marqué « disabled ».
+    S'il l'est : « Alerts & Notifications » > Production >
+    « Marketplace Account Deletion » > coche « Exempted » >
+    raison « I do not persist eBay data » > Submit.
+    L'activation peut prendre de quelques minutes à quelques heures.
+ c) Double-clique sur :   2 - Configurer API eBay.bat
+    et colle (clic droit = coller dans la fenêtre noire) :
+      - l'App ID  (Client ID)      -> contient « -PRD- »
+      - le Cert ID (Client Secret) -> commence par « PRD- »
+    ATTENTION : ne colle PAS le « Dev ID » (le code du milieu, sans PRD).
+
+ Si tu vois « Connexion OK : 50 annonces reçues... », c'est bon.
+ Si tu vois « identifiants refusés (invalid_client) » : le keyset n'est pas
+ encore activé par eBay (point b), ou la clé collée n'est pas la bonne.
+
+
+--------------------------------------------------------------------------------
+ ÉTAPE 4 - Choisir tes recherches et lancer la surveillance   [double-clic]
+--------------------------------------------------------------------------------
+ Double-clique sur :   1 - Lancer eBay Watcher.bat
+
+ Dans l'interface :
+   A  = ajouter une recherche (mots-clés, pays, prix min/max, mots exclus)
+   2  = onglet Recherches  (E modifier, T activer/désactiver, D supprimer)
+   P  = réglages (intervalle, Discord, Telegram)
+   K  = clés de l'API eBay
+   N  = envoyer une notification de test
+   O ou Entrée = ouvrir l'annonce sélectionnée dans le navigateur
+   S  = marche / arrêt        Q = quitter
+
+ Au lancement, les annonces DÉJÀ en ligne s'affichent en GRIS (aperçu, sans
+ alerte) : c'est la preuve que le bot reçoit bien les annonces. Ensuite, chaque
+ NOUVELLE annonce apparaît en haut, en clair, avec un bip et une notification.
+
+ Tes recherches sont aussi modifiables à la main dans le fichier config.toml
+ (créé au premier lancement) ; appuie sur R dans l'interface pour recharger.
+
+
+--------------------------------------------------------------------------------
+ RECEVOIR LES ALERTES SUR TON TÉLÉPHONE (optionnel)
+--------------------------------------------------------------------------------
+ Discord  : salon > Modifier > Intégrations > Webhooks > Nouveau > Copier l'URL,
+            puis touche P dans l'interface et colle l'URL.
+ Telegram : crée un bot avec @BotFather (tu obtiens un token), écris-lui un
+            message, récupère ton chat_id avec @userinfobot, puis touche P.
+ Vérifie avec :  5 - Tester les notifications.bat
+
+
+--------------------------------------------------------------------------------
+ EN CAS DE PROBLÈME
+--------------------------------------------------------------------------------
+ 3 - Diagnostic connexion eBay.bat   teste chaque pays et dit quoi faire.
+ Rien ne s'installe        -> Python n'est pas installé avec « Add to PATH ».
+ « BLOQUÉ (403) »          -> fais l'étape 3 (API officielle).
+ « identifiants refusés »  -> keyset pas encore activé ou mauvaise clé (étape 3).
+ Aucune nouvelle annonce   -> normal si personne ne publie : les annonces grises
+                              montrent que la connexion fonctionne. Élargis les
+                              mots-clés ou le prix si besoin.
+ Pour tout réinstaller     -> supprime le dossier .venv et relance.
+
+ Sécurité : ton Cert ID est un mot de passe. Il est stocké uniquement dans
+ config.toml sur ton PC. Ne partage pas ce fichier.

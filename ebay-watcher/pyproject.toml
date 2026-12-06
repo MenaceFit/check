@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ebaywatch"
-version = "1.0.0"
+version = "1.1.0"
 description = "Surveillance en temps réel des nouvelles annonces eBay (multi-pays) avec interface terminal"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -6,6 +6,7 @@
     python -m ebaywatch doctor          diagnostic complet (réseau, parsing, notifications)
     python -m ebaywatch test-notify     envoie une notification de test
     python -m ebaywatch setup-api       configure l'API officielle eBay (si les pages sont bloquées)
+    python -m ebaywatch selftest        vérifie toute la chaîne localement (sans Internet)
     python -m ebaywatch init            crée config.toml à partir du modèle
 """
 
@@ -26,7 +27,7 @@ from rich.table import Table
 
 from . import __version__
 from .config import Config, ConfigError, Search
-from .engine import LogEvent, NewListing
+from .engine import ExistingListings, LogEvent, NewListing
 from .filters import ListingFilter
 from .markets import MARKETS, get_market
 from .models import Listing
@@ -86,6 +87,11 @@ async def _run_headless(config: Config) -> int:
             )
             if config.notifications.sound:
                 console.bell()
+        elif isinstance(event, ExistingListings):
+            top = event.listings[0]
+            console.print(f"[dim]{time.strftime('%H:%M:%S')}  {event.target.label} : {len(event.listings)} annonce(s) "
+                          f"déjà en ligne, ex. « {top.title[:60]} » — {top.display_price} (aperçu, pas d'alerte)[/]",
+                          markup=True, highlight=False)
         elif isinstance(event, LogEvent):
             style = {"warning": "yellow", "error": "bold red"}.get(event.level, "dim")
             console.print(f"[{style}]{time.strftime('%H:%M:%S')}  {event.message}[/]", markup=True)
@@ -337,6 +343,28 @@ def cmd_setup_api(args: argparse.Namespace) -> int:
     return asyncio.run(_setup_api(config, client_id, client_secret))
 
 
+def cmd_selftest(args: argparse.Namespace) -> int:
+    from .selftest import run_selftest
+
+    console.rule("[bold]Auto-test eBay Watcher")
+    console.print("[dim]Toute la chaîne est testée sur cet ordinateur contre un faux eBay local "
+                  "(rien n'est envoyé sur Internet).[/]\n")
+
+    def report(ok: bool, title: str, detail: str) -> None:
+        mark = "[bold green]✔[/]" if ok else "[bold red]✘[/]"
+        console.print(f" {mark} {title}" + (f"  [dim]{detail}[/]" if detail else ""))
+
+    started = time.monotonic()
+    ok = asyncio.run(run_selftest(report))
+    console.print()
+    if ok:
+        console.print(f"[bold green]✔ Tout fonctionne ({time.monotonic() - started:.1f} s).[/] "
+                      "Prochaine étape : [bold]run.bat doctor[/] pour tester la connexion à eBay.")
+        return 0
+    console.print("[bold red]✘ Au moins un test a échoué.[/] Envoie cette sortie au développeur.")
+    return 2
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     if args.config.exists() and not args.force:
         console.print(f"[yellow]{args.config} existe déjà (utilise --force pour l'écraser).[/]")
@@ -395,6 +423,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--client-id", help="App ID (sinon demandé)")
     p.add_argument("--client-secret", help="Cert ID (sinon demandé)")
     p.set_defaults(func=cmd_setup_api)
+
+    p = sub.add_parser("selftest", help="vérifie toute la chaîne sur cet ordinateur (sans Internet)")
+    p.set_defaults(func=cmd_selftest)
 
     p = sub.add_parser("init", help="crée config.toml à partir du modèle")
     p.add_argument("--force", action="store_true")

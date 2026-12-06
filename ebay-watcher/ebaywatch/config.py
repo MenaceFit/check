@@ -147,6 +147,7 @@ class GeneralSettings:
     sponsored_guard: int = 3
     api_daily_limit: int = 5000           # Browse API calls allowed per day (eBay default: 5000)
     max_listing_age_hours: float = 24.0   # API only: never alert on listings created longer ago (0 = off)
+    preview_on_start: int = 10            # show the N most recent existing listings per target at start (no alert)
     database: str = "ebaywatch.db"
     user_agent: str = ""
 
@@ -186,6 +187,12 @@ class GeneralSettings:
             raise ConfigError("[general] max_listing_age_hours doit être un nombre") from None
         if s.max_listing_age_hours < 0:
             raise ConfigError("[general] max_listing_age_hours ne peut pas être négatif")
+        try:
+            s.preview_on_start = int(data.get("preview_on_start", s.preview_on_start))
+        except (TypeError, ValueError):
+            raise ConfigError("[general] preview_on_start doit être un nombre entier") from None
+        if not 0 <= s.preview_on_start <= 60:
+            raise ConfigError("[general] preview_on_start doit être entre 0 et 60")
         if s.interval_seconds < MIN_INTERVAL:
             raise ConfigError(f"[general] interval_seconds doit être ≥ {MIN_INTERVAL}")
         if s.results_per_page not in (60, 120, 240):
@@ -207,6 +214,7 @@ class GeneralSettings:
             "sponsored_guard": self.sponsored_guard,
             "api_daily_limit": self.api_daily_limit,
             "max_listing_age_hours": self.max_listing_age_hours,
+            "preview_on_start": self.preview_on_start,
             "database": self.database,
             "user_agent": self.user_agent,
         }

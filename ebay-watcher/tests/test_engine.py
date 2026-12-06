@@ -293,3 +293,28 @@ async def test_sponsored_guard_can_be_disabled():
     await engine.check_target(target)
     source.pages["fr"] = [L("10"), L("9"), L("8"), L("7"), L("500")]
     assert [l.item_id for l in await engine.check_target(target)] == ["500"]
+
+
+async def test_start_preview_shows_existing_listings_without_alert():
+    from ebaywatch.engine import ExistingListings
+
+    engine, source, dispatcher, events = make_engine(preview_on_start=2)
+    target = engine.targets[0]
+    source.pages["fr"] = [L("3"), L("2", "manette seule"), L("1")]      # "2" fails the title filter
+    await engine.check_target(target)
+    previews = [e for e in events if isinstance(e, ExistingListings)]
+    assert len(previews) == 1
+    assert [l.item_id for l in previews[0].listings] == ["3", "1"]
+    assert all(l.preexisting and l.search_name == "Switch" for l in previews[0].listings)
+    assert dispatcher.items == [] and engine.store.count_listings() == 0   # no alert, not stored
+    await engine.check_target(target)
+    assert len([e for e in events if isinstance(e, ExistingListings)]) == 1   # only once per session
+
+
+async def test_start_preview_can_be_disabled():
+    from ebaywatch.engine import ExistingListings
+
+    engine, source, _, events = make_engine(preview_on_start=0)
+    source.pages["fr"] = [L("1")]
+    await engine.check_target(engine.targets[0])
+    assert not any(isinstance(e, ExistingListings) for e in events)
