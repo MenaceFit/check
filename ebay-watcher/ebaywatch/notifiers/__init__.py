@@ -11,11 +11,13 @@ from typing import Protocol
 
 import httpx
 
-from ..config import NotificationSettings
+from ..config import NotificationChannel, NotificationSettings
 from ..markets import get_market
 from ..models import Listing
 
 log = logging.getLogger(__name__)
+
+TELEGRAM_API_ROOT = "https://api.telegram.org"
 
 
 class NotifierError(RuntimeError):
@@ -47,9 +49,12 @@ def _summary_lines(listing: Listing) -> list[str]:
 class DiscordNotifier:
     name = "discord"
 
-    def __init__(self, webhook_url: str, client: httpx.AsyncClient) -> None:
+    def __init__(self, webhook_url: str, client: httpx.AsyncClient, label: str = "Discord",
+                 searches: list[str] | None = None) -> None:
         self.webhook_url = webhook_url
         self.client = client
+        self.label = label
+        self.searches = {s.strip().casefold() for s in searches or []}
 
     def build_payload(self, listing: Listing) -> dict:
         market = get_market(listing.market)
@@ -69,28 +74,31 @@ class DiscordNotifier:
         try:
             response = await self.client.post(self.webhook_url, json=self.build_payload(listing))
         except httpx.HTTPError as exc:
-            raise NotifierError(f"Discord : erreur réseau {exc.__class__.__name__}") from exc
+            raise NotifierError(f"{self.label} : erreur réseau {exc.__class__.__name__}") from exc
         if response.status_code == 429:
             retry = 2.0
             try:
                 retry = float(response.json().get("retry_after", retry))
             except Exception:  # noqa: BLE001 - body may not be JSON
                 pass
-            raise NotifierError("Discord : limite de débit", retry_after=retry)
+            raise NotifierError(f"{self.label} : limite de débit", retry_after=retry)
         if response.status_code in (400, 401, 403, 404):
-            raise NotifierError(f"Discord : webhook invalide (HTTP {response.status_code})", permanent=True)
+            raise NotifierError(f"{self.label} : webhook invalide ou supprimé (HTTP {response.status_code})",
+                                permanent=True)
         if response.status_code >= 300:
-            raise NotifierError(f"Discord : HTTP {response.status_code}")
+            raise NotifierError(f"{self.label} : HTTP {response.status_code}")
 
 
 class TelegramNotifier:
     name = "telegram"
 
     def __init__(self, bot_token: str, chat_id: str, client: httpx.AsyncClient,
-                 api_root: str = "https://api.telegram.org") -> None:
-        self.base = f"{api_root.rstrip('/')}/bot{bot_token}"
+                 api_root: str | None = None, label: str = "Telegram", searches: list[str] | None = None) -> None:
+        self.base = f"{(api_root or TELEGRAM_API_ROOT).rstrip('/')}/bot{bot_token}"
         self.chat_id = chat_id
         self.client = client
+        self.label = label
+        self.searches = {s.strip().casefold() for s in searches or []}
 
     def build_text(self, listing: Listing) -> str:
         market = get_market(listing.market)
@@ -144,13 +152,78 @@ class TelegramNotifier:
         self._raise_for(response)
 
 
+def notifier_for(channel: NotificationChannel, client: httpx.AsyncClient) -> Notifier:
+    label = f"{channel.kind.capitalize()} « {channel.name} »"
+    if channel.kind == "discord":
+        return DiscordNotifier(channel.webhook_url, client, label=label, searches=channel.searches)
+    return TelegramNotifier(channel.bot_token, channel.chat_id, client, label=label, searches=channel.searches)
+
+
 def build_notifiers(settings: NotificationSettings, client: httpx.AsyncClient) -> list[Notifier]:
-    notifiers: list[Notifier] = []
-    if settings.discord_webhook_url:
-        notifiers.append(DiscordNotifier(settings.discord_webhook_url, client))
-    if settings.telegram_bot_token and settings.telegram_chat_id:
-        notifiers.append(TelegramNotifier(settings.telegram_bot_token, settings.telegram_chat_id, client))
-    return notifiers
+    return [notifier_for(channel, client) for channel in settings.active()]
+
+
+def sample_listing(search_name: str = "test") -> Listing:
+    return Listing(item_id="0", market="fr", title="Test eBay Watcher — les notifications fonctionnent ✅",
+                   url="https://www.ebay.fr", price=1.0, currency="EUR", search_name=search_name,
+                   image_url="https://ir.ebaystatic.com/cr/v/c01/s_1x2.png")
+
+
+async def send_test(channel: NotificationChannel, client: httpx.AsyncClient | None = None) -> tuple[bool, str]:
+    """Send a real test message on one channel. Returns (ok, message)."""
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=15)
+    try:
+        await notifier_for(channel, client).send(sample_listing(channel.name))
+        return True, f"message de test envoyé sur {channel.kind.capitalize()} « {channel.name} »"
+    except NotifierError as exc:
+        return False, str(exc)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"erreur inattendue : {exc!r}"
+    finally:
+        if own:
+            await client.aclose()
+
+
+async def telegram_detect_chats(bot_token: str, client: httpx.AsyncClient | None = None,
+                                api_root: str | None = None) -> tuple[str | None, list[tuple[str, str]], str]:
+    """Find the chats that recently wrote to the bot.
+
+    Returns (bot_username, [(chat_id, description)], error_message). The user only has to
+    send any message (e.g. /start) to the bot, or add it to a group/channel, before.
+    """
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=15)
+    base = f"{(api_root or TELEGRAM_API_ROOT).rstrip('/')}/bot{bot_token}"
+    try:
+        me = await client.post(f"{base}/getMe")
+        if me.status_code != 200:
+            return None, [], "token refusé par Telegram : vérifie le token donné par @BotFather"
+        username = (me.json().get("result") or {}).get("username")
+        updates = await client.post(f"{base}/getUpdates", json={"limit": 100, "timeout": 0})
+        if updates.status_code == 409:
+            return username, [], "ce bot utilise déjà un webhook : saisis le chat_id à la main"
+        if updates.status_code != 200:
+            return username, [], f"Telegram : HTTP {updates.status_code}"
+        chats: dict[str, str] = {}
+        for update in updates.json().get("result") or []:
+            for key in ("message", "edited_message", "channel_post", "my_chat_member", "chat_member"):
+                chat = (update.get(key) or {}).get("chat")
+                if not chat or "id" not in chat:
+                    continue
+                kind = {"private": "conversation privée", "group": "groupe", "supergroup": "groupe",
+                        "channel": "canal"}.get(chat.get("type", ""), chat.get("type", ""))
+                name = chat.get("title") or " ".join(
+                    x for x in (chat.get("first_name"), chat.get("last_name")) if x) or chat.get("username") or ""
+                chats[str(chat["id"])] = f"{name} ({kind})".strip()
+        return username, list(chats.items())[::-1], ""        # most recent first
+    except httpx.HTTPError as exc:
+        return None, [], f"Telegram injoignable ({exc.__class__.__name__})"
+    except ValueError:
+        return None, [], "réponse inattendue de Telegram"
+    finally:
+        if own:
+            await client.aclose()
 
 
 class Dispatcher:
@@ -168,7 +241,7 @@ class Dispatcher:
         self._queue: asyncio.Queue[Listing | None] = asyncio.Queue()
         self._task: asyncio.Task | None = None
         self._sleep = sleep
-        self._disabled: set[str] = set()
+        self._disabled: set[int] = set()
         self.sent = 0
         self.failed = 0
 
@@ -188,9 +261,9 @@ class Dispatcher:
                 return
             except NotifierError as exc:
                 if exc.permanent:
-                    self._disabled.add(notifier.name)
+                    self._disabled.add(id(notifier))
                     self.failed += 1
-                    self.on_error(f"{exc} — canal {notifier.name} désactivé jusqu'au redémarrage")
+                    self.on_error(f"{exc} — canal mis en pause jusqu'au redémarrage")
                     return
                 if attempt == self.MAX_ATTEMPTS:
                     self.failed += 1
@@ -199,7 +272,7 @@ class Dispatcher:
                 await self._sleep(exc.retry_after if exc.retry_after is not None else 2 ** attempt)
             except Exception as exc:  # noqa: BLE001 - never let the worker die
                 self.failed += 1
-                self.on_error(f"{notifier.name} : erreur inattendue {exc!r}")
+                self.on_error(f"{getattr(notifier, 'label', notifier.name)} : erreur inattendue {exc!r}")
                 return
 
     async def _worker(self) -> None:
@@ -208,9 +281,14 @@ class Dispatcher:
             try:
                 if listing is None:
                     return
+                key = listing.search_name.strip().casefold()
                 for notifier in self.notifiers:
-                    if notifier.name not in self._disabled:
-                        await self._deliver(notifier, listing)
+                    if id(notifier) in self._disabled:
+                        continue
+                    routes = getattr(notifier, "searches", None)
+                    if routes and key not in routes:
+                        continue                         # this channel only receives other searches
+                    await self._deliver(notifier, listing)
             finally:
                 self._queue.task_done()
 

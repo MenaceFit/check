@@ -14,7 +14,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.message import Message
 from textual.containers import Horizontal
-from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
+from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog, Static, TabbedContent, TabPane
 
 from ..config import Config, ConfigError, Search
 from ..engine import Event, ExistingListings, LogEvent, NewListing, Target, TargetState, TargetUpdated
@@ -23,7 +23,7 @@ from ..models import Listing
 from ..notifiers import build_notifiers
 from ..runtime import Runtime, build_runtime
 from ..store import Store
-from .screens import ApiSetupScreen, ConfirmScreen, SearchFormScreen, SettingsScreen
+from .screens import ApiSetupScreen, ChannelFormScreen, ConfirmScreen, SearchFormScreen, SettingsScreen
 
 FEED_LIMIT = 500
 
@@ -83,7 +83,8 @@ class EbayWatchApp(App[None]):
         Binding("n", "test_notifications", "Tester notifs", show=False),
         Binding("1", "show_tab('feed')", "Annonces", show=False),
         Binding("2", "show_tab('searches')", "Recherches", show=False),
-        Binding("3", "show_tab('log')", "Journal", show=False),
+        Binding("3", "show_tab('notifications')", "Notifications", show=False),
+        Binding("4", "show_tab('log')", "Journal", show=False),
         Binding("q", "quit", "Quitter"),
     ]
 
@@ -110,13 +111,31 @@ class EbayWatchApp(App[None]):
                     yield DataTable(id="feed-table", cursor_type="row", zebra_stripes=True)
                     yield Static(id="detail", markup=False)
             with TabPane("② Recherches", id="searches"):
+                with Horizontal(id="quick-add"):
+                    yield Input(placeholder="➕ Nouveaux mots-clés (ex : nintendo switch oled) puis Entrée",
+                                id="qa-keywords")
+                    yield Input(value=self._default_countries(), placeholder="pays : fr uk de",
+                                id="qa-countries")
+                    yield Input(placeholder="prix max €", id="qa-max", restrict=r"[0-9.,]*")
+                    yield Button("Ajouter", id="qa-add", variant="success")
                 yield DataTable(id="search-table", cursor_type="row", zebra_stripes=True)
                 yield Static(
-                    "A : ajouter   E : modifier   D : supprimer   T : activer/désactiver   "
-                    "(le fichier config.toml est mis à jour automatiquement)",
+                    "Entrée : modifier   A : ajouter (toutes les options)   D : supprimer   T : activer/désactiver"
+                    "   — config.toml est mis à jour automatiquement",
                     classes="hint",
                 )
-            with TabPane("③ Journal", id="log"):
+            with TabPane("③ Notifications", id="notifications"):
+                with Horizontal(classes="toolbar"):
+                    yield Button("+ Discord", id="ch-add-discord", variant="primary")
+                    yield Button("+ Telegram", id="ch-add-telegram", variant="primary")
+                    yield Button("Modifier", id="ch-edit")
+                    yield Button("Tester", id="ch-test")
+                    yield Button("Activer / désactiver", id="ch-toggle")
+                    yield Button("Supprimer", id="ch-delete", variant="error")
+                yield DataTable(id="channel-table", cursor_type="row", zebra_stripes=True)
+                yield Static("Chaque nouvelle annonce est envoyée sur tous les canaux actifs (ou seulement pour les "
+                             "recherches choisies). Plusieurs Discord / Telegram possibles.", classes="hint")
+            with TabPane("④ Journal", id="log"):
                 yield RichLog(id="log-view", wrap=True, highlight=False, markup=False, max_lines=2000)
         yield DataTable(id="target-table", cursor_type="none", zebra_stripes=False)
         yield Footer()
@@ -134,6 +153,13 @@ class EbayWatchApp(App[None]):
         for label, width in (("Active", 6), ("Nom", 20), ("Mots-clés", 28), ("Pays", 16), ("Prix", 16),
                              ("Format", 11), ("État", 9), ("Exclus", 30)):
             searches.add_column(label, width=width)
+
+        channels = self.query_one("#channel-table", DataTable)
+        for label, width in (("Actif", 6), ("Type", 9), ("Nom", 22), ("Destination", 26), ("Recherches", 30),
+                             ("Dernier test", 40)):
+            channels.add_column(label, width=width)
+        self._channel_results: dict[str, str] = {}
+        self._refresh_channels()
 
         targets = self.query_one("#target-table", DataTable)
         for label, width in (("Cible", 26), ("État", 13), ("Dernier contrôle", 16), ("Prochain", 9),
@@ -185,12 +211,18 @@ class EbayWatchApp(App[None]):
                  style="green" if self.config.effective_backend == "api" else ""),
             Text(f"   toutes les {int(engine.interval) if engine else self.config.general.interval_seconds} s"),
             *self._quota_parts(),
-            Text("   Discord ✓" if n.discord_webhook_url else "   Discord ✗",
-                 style="green" if n.discord_webhook_url else "dim"),
-            Text("   Telegram ✓" if n.telegram_bot_token and n.telegram_chat_id else "   Telegram ✗",
-                 style="green" if n.telegram_bot_token and n.telegram_chat_id else "dim"),
+            *self._channel_parts(n),
         ]
         self.query_one("#status", Static).update(Text.assemble(*parts))
+
+    @staticmethod
+    def _channel_parts(n) -> list[Text]:
+        parts = []
+        for kind, label in (("discord", "Discord"), ("telegram", "Telegram")):
+            count = len(n.active(kind))
+            text = f"   {label} ✓" + (f"×{count}" if count > 1 else "") if count else f"   {label} ✗"
+            parts.append(Text(text, style="green" if count else "dim"))
+        return parts
 
     def _quota_parts(self) -> list[Text]:
         if self.config.effective_backend != "api":
@@ -480,6 +512,7 @@ class EbayWatchApp(App[None]):
         path = self.config.path
         self.config = Config.from_dict(data, path)
         self._save_config()
+        self._refresh_channels()
         self.notify("Paramètres enregistrés")
         await self._restart_if_running()
         self._refresh_status()
@@ -498,6 +531,166 @@ class EbayWatchApp(App[None]):
             await self._start_engine()
         self._refresh_status()
 
+    # ------------------------------------------------------------ quick add
+    def _default_countries(self) -> str:
+        last = self.config.searches[-1].countries if self.config.searches else ["fr"]
+        return " ".join(last)
+
+    def _unique_search_name(self, base: str) -> str:
+        taken = {s.key for s in self.config.searches}
+        name, n = base, 2
+        while name.strip().casefold() in taken:
+            name, n = f"{base} {n}", n + 1
+        return name
+
+    @on(Input.Submitted, "#qa-keywords, #qa-countries, #qa-max")
+    @on(Button.Pressed, "#qa-add")
+    async def _quick_add(self) -> None:
+        keywords_input = self.query_one("#qa-keywords", Input)
+        keywords = keywords_input.value.strip()
+        if not keywords:
+            self.notify("Tape d'abord des mots-clés.", severity="warning")
+            keywords_input.focus()
+            return
+        countries = self.query_one("#qa-countries", Input).value.replace(",", " ").split() or ["fr"]
+        max_raw = self.query_one("#qa-max", Input).value.strip().replace(",", ".")
+        try:
+            search = Search.from_dict({
+                "name": self._unique_search_name(keywords),
+                "keywords": keywords,
+                "countries": countries,
+                "max_price": float(max_raw) if max_raw else None,
+            })
+        except (ConfigError, ValueError) as exc:
+            self.notify(str(exc), severity="error", markup=False)
+            return
+        same = next((s for s in self.config.searches
+                     if " ".join(s.keywords.casefold().split()) == " ".join(keywords.casefold().split())), None)
+        if same is not None:
+            # Already watched: reuse it (re-enable, add the new countries, update the max price).
+            added = [c for c in search.countries if c not in same.countries]
+            same.countries.extend(added)
+            same.enabled = True
+            if search.max_price is not None:
+                same.max_price = search.max_price
+            search = same
+            message = (f"« {same.name} » était déjà surveillée : réactivée" +
+                       (f", pays ajoutés : {', '.join(c.upper() for c in added)}" if added else ""))
+        else:
+            self.config.searches.append(search)
+            where = ", ".join(c.upper() for c in search.countries)
+            message = f"« {search.name} » ajoutée ({where}) : surveillance en cours"
+        self._save_config()
+        self._refresh_searches()
+        keywords_input.value = ""
+        self.query_one("#qa-max", Input).value = ""
+        keywords_input.focus()
+        self.notify(message, markup=False)
+        self._log("info", message)
+        if self.runtime is not None:
+            await self._restart_if_running()
+        else:
+            await self._start_engine()
+        self._refresh_status()
+
+    # ------------------------------------------------------------ notification channels
+    def _refresh_channels(self) -> None:
+        table = self.query_one("#channel-table", DataTable)
+        cursor = table.cursor_row
+        table.clear()
+        for channel in self.config.notifications.channels:
+            active = channel.enabled and channel.complete
+            table.add_row(
+                Text("✔", style="green") if active else Text("✘", style="red"),
+                "Discord" if channel.kind == "discord" else "Telegram",
+                Text(channel.name),
+                Text(channel.destination, style="dim"),
+                Text(", ".join(channel.searches) if channel.searches else "toutes"),
+                Text(self._channel_results.get(channel.name, "—")),
+            )
+        if not self.config.notifications.channels:
+            table.add_row("", "", Text("Aucun canal : clique « + Discord » ou « + Telegram »", style="italic"),
+                          "", "", "")
+        elif table.row_count:
+            table.move_cursor(row=min(cursor, table.row_count - 1))
+
+    def _selected_channel(self):
+        channels = self.config.notifications.channels
+        if not channels:
+            self.notify("Aucun canal : ajoute d'abord un Discord ou un Telegram.", severity="warning")
+            return None
+        row = self.query_one("#channel-table", DataTable).cursor_row
+        return channels[max(0, min(row, len(channels) - 1))]
+
+    async def _channels_changed(self) -> None:
+        self._save_config()
+        self._refresh_channels()
+        self._refresh_status()
+        await self._restart_if_running()
+
+    @work(exclusive=True, group="dialog")
+    async def _open_channel_form(self, kind: str, channel=None) -> None:
+        names = {c.name for c in self.config.notifications.channels}
+        result = await self.push_screen_wait(
+            ChannelFormScreen(kind, channel, [s.name for s in self.config.searches], names))
+        if result is None:
+            return
+        channels = self.config.notifications.channels
+        if channel is not None and channel in channels:
+            channels[channels.index(channel)] = result
+        else:
+            channels.append(result)
+        self.notify(f"{result.kind.capitalize()} « {result.name} » enregistré", markup=False)
+        await self._channels_changed()
+
+    @on(Button.Pressed, "#ch-add-discord")
+    def _add_discord(self) -> None:
+        self._open_channel_form("discord")
+
+    @on(Button.Pressed, "#ch-add-telegram")
+    def _add_telegram(self) -> None:
+        self._open_channel_form("telegram")
+
+    @on(Button.Pressed, "#ch-edit")
+    @on(DataTable.RowSelected, "#channel-table")
+    def _edit_channel(self) -> None:
+        channel = self._selected_channel()
+        if channel is not None:
+            self._open_channel_form(channel.kind, channel)
+
+    @on(Button.Pressed, "#ch-toggle")
+    async def _toggle_channel(self) -> None:
+        channel = self._selected_channel()
+        if channel is not None:
+            channel.enabled = not channel.enabled
+            await self._channels_changed()
+
+    @on(Button.Pressed, "#ch-delete")
+    @work(exclusive=True, group="dialog")
+    async def _delete_channel(self) -> None:
+        channel = self._selected_channel()
+        if channel is None:
+            return
+        if await self.push_screen_wait(ConfirmScreen(f"Supprimer le canal « {channel.name} » ?")):
+            self.config.notifications.channels.remove(channel)
+            await self._channels_changed()
+
+    @on(Button.Pressed, "#ch-test")
+    @work(exclusive=True, group="notif-test")
+    async def _test_channel(self) -> None:
+        from ..notifiers import send_test
+
+        channel = self._selected_channel()
+        if channel is None:
+            return
+        self._channel_results[channel.name] = "envoi…"
+        self._refresh_channels()
+        ok, message = await send_test(channel)
+        stamp = datetime.now().strftime("%H:%M")
+        self._channel_results[channel.name] = f"{'✔' if ok else '✘'} {stamp} {message if not ok else 'reçu ?'}"
+        self._refresh_channels()
+        self.notify(message, severity="information" if ok else "error", markup=False)
+
     async def action_reload(self) -> None:
         if self.config.path is None:
             return
@@ -509,6 +702,7 @@ class EbayWatchApp(App[None]):
             return
         self.config = new_config
         self._refresh_searches()
+        self._refresh_channels()
         await self._restart_if_running()
         self._rebuild_targets()
         self.notify("Configuration rechargée depuis le fichier")
@@ -543,21 +737,19 @@ class EbayWatchApp(App[None]):
 
     @work(exclusive=True, group="notif-test")
     async def action_test_notifications(self) -> None:
-        import httpx
+        from ..notifiers import send_test
 
-        listing = Listing(item_id="0", market="fr", title="Test eBay Watcher — tout fonctionne ✅",
-                          url="https://www.ebay.fr", price=1.0, currency="EUR", search_name="test")
-        async with httpx.AsyncClient(timeout=15) as client:
-            notifiers = build_notifiers(self.config.notifications, client)
-            if not notifiers:
-                self.notify("Aucun canal configuré (touche P)", severity="warning")
-                return
-            for notifier in notifiers:
-                try:
-                    await notifier.send(listing)
-                    self.notify(f"{notifier.name} : OK ✅")
-                except Exception as exc:  # noqa: BLE001
-                    self.notify(f"{notifier.name} : {exc}", severity="error", markup=False)
+        channels = self.config.notifications.active()
+        if not channels:
+            self.notify("Aucun canal actif : onglet ③ Notifications (touche 3).", severity="warning")
+            self.action_show_tab("notifications")
+            return
+        for channel in channels:
+            ok, message = await send_test(channel)
+            self._channel_results[channel.name] = f"{'✔' if ok else '✘'} {datetime.now():%H:%M} " + (
+                "reçu ?" if ok else message)
+            self.notify(message, severity="information" if ok else "error", markup=False)
+        self._refresh_channels()
 
     async def action_quit(self) -> None:
         await self._stop_engine()

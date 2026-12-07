@@ -71,14 +71,21 @@ client_secret = ""
 [notifications]
 sound = true      # bip dans le terminal à chaque nouvelle annonce
 
-[notifications.discord]
-# Salon Discord > Modifier > Intégrations > Webhooks > Copier l'URL
-webhook_url = ""
-
-[notifications.telegram]
-# Crée un bot avec @BotFather (token), puis récupère ton chat_id avec @userinfobot
-bot_token = ""
-chat_id = ""
+# Canaux d'alerte : le plus simple est l'onglet ③ Notifications de l'interface
+# (boutons « + Discord » / « + Telegram », avec test et détection du chat_id).
+# Autant de canaux que tu veux ; « searches » limite un canal à certaines recherches.
+#
+# [[notifications.channels]]
+# type = "discord"
+# name = "Mon serveur"
+# webhook_url = "https://discord.com/api/webhooks/123456789/abcDEF..."
+#
+# [[notifications.channels]]
+# type = "telegram"
+# name = "Mon téléphone"
+# bot_token = "123456789:AAH..."
+# chat_id = "123456789"
+# searches = ["Switch OLED"]
 
 # ----------------------------------------------------------------------------
 #  RECHERCHES — un bloc [[searches]] par recherche

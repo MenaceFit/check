@@ -74,6 +74,7 @@ class FakeEbay:
     api_requests: list[dict] = field(default_factory=list)
     api_token_calls: int = 0
     api_valid_secret: str = "secret"
+    telegram_updates: list[dict] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     base_url: str = ""
 
@@ -136,6 +137,18 @@ def fake_ebay() -> Iterator[FakeEbay]:
                     self._send(401, json.dumps({"error": "invalid_client",
                                                 "error_description": "client authentication failed"}),
                                "application/json")
+                return
+            if "/botBAD" in self.path:
+                self._send(401, json.dumps({"ok": False, "description": "Unauthorized"}), "application/json")
+                return
+            if self.path.endswith("/getMe"):
+                self._send(200, json.dumps({"ok": True, "result": {"username": "EbayWatchTestBot"}}),
+                           "application/json")
+                return
+            if self.path.endswith("/getUpdates"):
+                with state.lock:
+                    updates = list(state.telegram_updates)
+                self._send(200, json.dumps({"ok": True, "result": updates}), "application/json")
                 return
             payload = json.loads(raw)
             with state.lock:

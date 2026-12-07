@@ -38,19 +38,29 @@ Sur macOS ou Linux, utilise `bash run.sh` suivi de la commande (`bash run.sh sel
 run.bat           (ou ./run.sh)
 ```
 
+**Ajouter des mots-clés** : onglet ② Recherches. Tape les mots-clés dans la barre du haut, puis les pays
+(`fr uk de`) et éventuellement un prix max, puis **Entrée**. La surveillance démarre aussitôt. Si ces mots-clés sont
+déjà surveillés, la recherche existante est réutilisée : elle est réactivée et les pays sont ajoutés, sans doublon.
+
+**Discord / Telegram** : onglet ③ Notifications, boutons **+ Discord** et **+ Telegram**. Chaque formulaire explique
+où trouver l'URL du webhook ou le token du bot. Le bouton **Tester** envoie un vrai message, et **Détecter mon
+chat_id** trouve tout seul le chat Telegram : il suffit d'avoir écrit une fois au bot. Tu peux ajouter autant de
+canaux que tu veux et limiter chacun à certaines recherches. Les boutons Modifier, Tester, Activer/désactiver et
+Supprimer sont dans le même onglet.
+
 | Touche | Action |
 |---|---|
+| `1` `2` `3` `4` | onglets Annonces / Recherches / Notifications / Journal |
 | `S` | démarrer / arrêter la surveillance |
-| `A` | ajouter une recherche |
-| `E` / Entrée | modifier la recherche sélectionnée (onglet ②) |
+| `A` | ajouter une recherche avec toutes les options |
+| Entrée / `E` | modifier la recherche sélectionnée (onglet ②) |
 | `T` | activer / désactiver une recherche |
 | `D` | supprimer une recherche |
 | `O` / Entrée | ouvrir l'annonce sélectionnée dans le navigateur (onglet ①) |
-| `P` | paramètres : intervalle, Discord, Telegram… |
+| `P` | réglages : intervalle, bip… |
 | `K` | clés de l'API officielle eBay (assistant + vérification) |
-| `N` | envoyer une notification de test (Discord / Telegram) |
+| `N` | envoyer une notification de test sur tous les canaux actifs |
 | `R` | recharger `config.toml` après une modification à la main |
-| `1` `2` `3` | onglets Annonces / Recherches / Journal |
 | `Q` | quitter |
 
 Le bas de l'écran montre l'état de chaque cible (recherche × pays) : dernier contrôle, nombre d'annonces lues,
@@ -80,11 +90,10 @@ puis appuyer sur `R`. Une erreur de syntaxe est signalée et l'ancienne config r
 
 ### Notifications
 
-- **Discord** : dans un salon, va dans Modifier le salon > Intégrations > Webhooks > Nouveau webhook > Copier l'URL,
-  puis colle l'URL dans `[notifications.discord] webhook_url` ou via `P`.
-- **Telegram** : crée un bot avec [@BotFather](https://t.me/BotFather) (tu obtiens le `bot_token`), envoie-lui un
-  message, puis récupère ton `chat_id` avec [@userinfobot](https://t.me/userinfobot).
-- Pour vérifier : `run.bat test-notify` ou la touche `N` dans l'interface.
+Depuis l'interface : onglet ③ (voir plus haut). Dans le fichier, chaque canal est un bloc
+`[[notifications.channels]]` (`type = "discord"` avec `webhook_url`, ou `type = "telegram"` avec `bot_token` et
+`chat_id`, plus `searches = [...]` en option). Les anciens réglages `[notifications.discord]` et
+`[notifications.telegram]` sont convertis automatiquement.
 
 ## Autres commandes
 
@@ -93,6 +102,9 @@ run.bat search "lego technic 42143" -c fr it es --max-price 400   # recherche po
 run.bat search "ps5" -c uk --all                                    # affiche aussi ce que les filtres rejettent
 run.bat run                                                         # surveillance sans interface (serveur / VPS)
 run.bat doctor -c fr uk de -k "iphone"                              # diagnostic réseau + parsing
+run.bat add-search "ps5 slim" -c fr uk --max-price 400              # ajouter une recherche
+run.bat add-discord "https://discord.com/api/webhooks/…"            # ajouter un webhook (testé avant)
+run.bat add-telegram "123456789:AAH…"                               # ajouter un bot (chat_id détecté)
 run.bat --config autre.toml                                         # utiliser un autre fichier
 run.bat -v run                                                      # journal détaillé dans ebaywatch.log
 ```
@@ -168,7 +180,7 @@ Pour plus de cibles en temps réel, eBay accorde des quotas plus élevés via so
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest          # 203 tests, ~45 s
+.venv/bin/python -m pytest          # 223 tests, ~55 s
 ```
 
 | Module | Rôle |

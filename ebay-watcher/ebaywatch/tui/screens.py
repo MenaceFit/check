@@ -201,17 +201,7 @@ class SettingsScreen(ModalScreen[dict | None]):
                 yield Switch(value=g.strict_title_match, id="s-strict")
                 yield Label("   Bip sonore ")
                 yield Switch(value=n.sound, id="s-sound")
-            yield Static("Discord", classes="section")
-            yield Label("URL du webhook")
-            yield Input(value=n.discord_webhook_url, placeholder="https://discord.com/api/webhooks/…", id="s-discord")
-            yield Static("Telegram", classes="section")
-            with Horizontal(classes="row"):
-                with VerticalScroll(classes="col wide"):
-                    yield Label("Token du bot")
-                    yield Input(value=n.telegram_bot_token, password=True, placeholder="123456:ABC…", id="s-tg-token")
-                with VerticalScroll(classes="col"):
-                    yield Label("Chat ID")
-                    yield Input(value=n.telegram_chat_id, placeholder="123456789", id="s-tg-chat")
+            yield Static("Notifications Discord / Telegram : onglet ③ Notifications (touche 3)", classes="section")
             yield Static("API eBay officielle (assistant complet : touche K)", classes="section")
             with Horizontal(classes="row"):
                 with VerticalScroll(classes="col"):
@@ -239,15 +229,6 @@ class SettingsScreen(ModalScreen[dict | None]):
             strict_title_match=self.query_one("#s-strict", Switch).value,
         )
         data["notifications"]["sound"] = self.query_one("#s-sound", Switch).value
-        discord = self.query_one("#s-discord", Input).value.strip()
-        if discord and not discord.startswith(("https://discord.com/api/webhooks/",
-                                               "https://discordapp.com/api/webhooks/",
-                                               "https://ptb.discord.com/api/webhooks/",
-                                               "https://canary.discord.com/api/webhooks/")):
-            raise ConfigError("L'URL Discord doit commencer par https://discord.com/api/webhooks/")
-        data["notifications"]["discord"]["webhook_url"] = discord
-        data["notifications"]["telegram"]["bot_token"] = self.query_one("#s-tg-token", Input).value.strip()
-        data["notifications"]["telegram"]["chat_id"] = self.query_one("#s-tg-chat", Input).value.strip()
         data["api"]["client_id"] = self.query_one("#s-api-id", Input).value.strip()
         data["api"]["client_secret"] = self.query_one("#s-api-secret", Input).value.strip()
         Config.from_dict(data)   # full validation, raises ConfigError
@@ -357,6 +338,158 @@ class ApiSetupScreen(ModalScreen[dict | None]):
     @on(Button.Pressed, "#save")
     async def _save(self) -> None:
         await self.action_save()
+
+    @on(Button.Pressed, "#cancel")
+    def _cancel(self) -> None:
+        self.action_cancel()
+
+
+DISCORD_GUIDE = """\
+Recevoir les alertes dans un salon Discord :
+ 1. Sur ton serveur : clic droit sur le salon → « Modifier le salon » → « Intégrations ».
+ 2. « Webhooks » → « Nouveau webhook » → « Copier l'URL du webhook ».
+ 3. Colle l'URL ci-dessous, puis « Tester » : un message doit apparaître dans le salon.
+"""
+
+TELEGRAM_GUIDE = """\
+Recevoir les alertes sur Telegram :
+ 1. Dans Telegram, ouvre @BotFather → /newbot → choisis un nom : il te donne un TOKEN.
+ 2. Colle le token ci-dessous, puis ouvre ton nouveau bot et envoie-lui un message (ex. /start).
+    (Pour un groupe : ajoute le bot au groupe et écris un message dans le groupe.)
+ 3. Clique « Détecter mon chat_id », puis « Tester » : le bot doit t'envoyer un message.
+"""
+
+
+class ChannelFormScreen(ModalScreen):
+    """Add or edit a Discord webhook / Telegram chat, with live test and chat_id detection."""
+
+    BINDINGS = [("escape", "cancel", "Annuler"), ("ctrl+s", "save", "Enregistrer")]
+
+    def __init__(self, kind: str, channel=None, search_names: list[str] | None = None,
+                 existing_names: set[str] | None = None) -> None:
+        super().__init__()
+        self.kind = kind
+        self.channel = channel
+        self.search_names = search_names or []
+        self.existing = {n.casefold() for n in (existing_names or set())}
+        if channel is not None:
+            self.existing.discard(channel.name.casefold())
+
+    def compose(self) -> ComposeResult:
+        c = self.channel
+        title = ("Modifier" if c else "Ajouter") + (" un webhook Discord" if self.kind == "discord" else " un bot Telegram")
+        default_name = "Discord" if self.kind == "discord" else "Telegram"
+        with VerticalScroll(id="channel-form", classes="dialog form"):
+            yield Static(title, classes="dialog-title")
+            yield Static(DISCORD_GUIDE if self.kind == "discord" else TELEGRAM_GUIDE, classes="guide")
+            yield Label("Nom (pour t'y retrouver)")
+            yield Input(value=c.name if c else default_name, id="c-name")
+            if self.kind == "discord":
+                yield Label("URL du webhook Discord")
+                yield Input(value=c.webhook_url if c else "", placeholder="https://discord.com/api/webhooks/…",
+                            id="c-url")
+            else:
+                yield Label("Token du bot (donné par @BotFather)")
+                yield Input(value=c.bot_token if c else "", password=True, placeholder="123456789:AAH…",
+                            id="c-token")
+                yield Label("chat_id")
+                with Horizontal(classes="row"):
+                    yield Input(value=c.chat_id if c else "", placeholder="détecté automatiquement", id="c-chat")
+                    yield Button("Détecter mon chat_id", id="detect", variant="primary")
+            if self.search_names:
+                yield Label("Recherches envoyées sur ce canal (rien de coché = toutes)")
+                selected = {s.casefold() for s in (c.searches if c else [])}
+                yield SelectionList[str](
+                    *(Selection(name, name, name.casefold() in selected) for name in self.search_names),
+                    id="c-searches",
+                )
+            with Horizontal(classes="row switch-row"):
+                yield Label("Actif ")
+                yield Switch(value=c.enabled if c else True, id="c-enabled")
+            yield Static("", id="channel-status")
+            with Horizontal(classes="buttons"):
+                yield Button("Tester", id="test", variant="primary")
+                yield Button("Enregistrer (Ctrl+S)", id="save", variant="success")
+                yield Button("Annuler (Échap)", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#c-url" if self.kind == "discord" else "#c-token", Input).focus()
+
+    def _status(self, text: str, ok: bool | None = None) -> None:
+        from rich.text import Text
+
+        style = {True: "bold green", False: "bold red", None: "yellow"}[ok]
+        self.query_one("#channel-status", Static).update(Text(text, style=style))
+
+    def _collect(self):
+        from ..config import NotificationChannel
+
+        searches = list(self.query_one("#c-searches", SelectionList).selected) if self.search_names else []
+        channel = NotificationChannel(
+            kind=self.kind,
+            name=self.query_one("#c-name", Input).value.strip(),
+            webhook_url=self.query_one("#c-url", Input).value.strip() if self.kind == "discord" else "",
+            bot_token=self.query_one("#c-token", Input).value.strip() if self.kind == "telegram" else "",
+            chat_id=self.query_one("#c-chat", Input).value.strip() if self.kind == "telegram" else "",
+            enabled=self.query_one("#c-enabled", Switch).value,
+            searches=searches,
+        )
+        problem = channel.problem()
+        if problem:
+            raise ConfigError(problem)
+        if channel.name.casefold() in self.existing:
+            raise ConfigError(f"un canal s'appelle déjà « {channel.name} »")
+        return channel
+
+    @on(Button.Pressed, "#detect")
+    async def _detect(self) -> None:
+        from ..notifiers import telegram_detect_chats
+
+        token = self.query_one("#c-token", Input).value.strip()
+        if not token:
+            self._status("⚠ Colle d'abord le token du bot.", False)
+            return
+        self._status("Recherche des conversations du bot…")
+        username, chats, error = await telegram_detect_chats(token)
+        if error:
+            self._status(f"✘ {error}", False)
+            return
+        if not chats:
+            who = f"@{username}" if username else "ton bot"
+            self._status(f"Aucun message reçu pour l'instant : ouvre {who} dans Telegram, envoie-lui un message "
+                         "(ex. /start), puis reclique « Détecter ».", None)
+            return
+        self.query_one("#c-chat", Input).value = chats[0][0]
+        others = f" (autres : {', '.join(f'{cid} {d}' for cid, d in chats[1:4])})" if len(chats) > 1 else ""
+        self._status(f"✔ chat_id trouvé : {chats[0][0]} — {chats[0][1]}{others}. Clique « Tester ».", True)
+
+    @on(Button.Pressed, "#test")
+    async def _test(self) -> None:
+        from ..notifiers import send_test
+
+        try:
+            channel = self._collect()
+        except ConfigError as exc:
+            self._status(f"⚠ {exc}", False)
+            return
+        self._status("Envoi d'un message de test…")
+        ok, message = await send_test(channel)
+        self._status(("✔ " if ok else "✘ ") + message, ok)
+
+    def action_save(self) -> None:
+        try:
+            channel = self._collect()
+        except ConfigError as exc:
+            self._status(f"⚠ {exc}", False)
+            return
+        self.dismiss(channel)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    @on(Button.Pressed, "#save")
+    def _save(self) -> None:
+        self.action_save()
 
     @on(Button.Pressed, "#cancel")
     def _cancel(self) -> None:

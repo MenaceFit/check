@@ -98,11 +98,12 @@ def test_test_notify_without_channels(cfg_path, capsys):
 def test_test_notify_discord(cfg_path, fake_ebay, capsys):
     run("-f", str(cfg_path), "init")
     text = cfg_path.read_text(encoding="utf-8").replace(
-        'webhook_url = ""', f'webhook_url = "{fake_ebay.base_url}/discord/hook"')
+        "sound = true", f'sound = true\n\n[[notifications.channels]]\ntype = "discord"\nname = "Local"\n'
+                        f'webhook_url = "{fake_ebay.base_url}/discord/hook"\n', 1)
     cfg_path.write_text(text, encoding="utf-8")
     assert run("-f", str(cfg_path), "test-notify") == 0
     assert len(fake_ebay.discord_posts) == 1
-    assert "message envoyé" in capsys.readouterr().out
+    assert "message de test envoyé" in capsys.readouterr().out
 
 
 async def test_headless_run_detects_and_stops(cfg_path, fake_ebay, capsys):

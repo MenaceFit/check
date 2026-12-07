@@ -30,13 +30,18 @@ def test_round_trip(tmp_path):
         "name": "Test é", "keywords": "lego 42143", "countries": ["it", "es"], "max_price": 300,
         "condition": "new", "exclude": ["notice"],
     }))
-    config.notifications.discord_webhook_url = "https://discord.com/api/webhooks/1/abc"
+    from ebaywatch.config import NotificationChannel
+
+    config.notifications.channels.append(
+        NotificationChannel("discord", "Serveur", webhook_url="https://discord.com/api/webhooks/1/abc",
+                            searches=["Test é"]))
     config.save()
     reloaded = Config.load(path)
     assert [s.name for s in reloaded.searches] == ["Switch OLED", "PS5 Slim", "Test é"]
     assert reloaded.searches[2].condition is Condition.NEW
     assert reloaded.searches[2].min_price is None
-    assert reloaded.notifications.discord_webhook_url.endswith("/abc")
+    [channel] = reloaded.notifications.channels
+    assert channel.webhook_url.endswith("/abc") and channel.searches == ["Test é"]
     assert not (tmp_path / "config.toml.tmp").exists()
 
 

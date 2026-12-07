@@ -160,3 +160,58 @@ ModalScreen {
     height: auto;
     margin-top: 1;
 }
+
+.guide {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+#c-chat {
+    width: 1fr;
+}
+
+#c-searches {
+    height: 7;
+}
+
+#channel-status {
+    height: auto;
+    margin-top: 1;
+}
+
+/* ---------- notifications tab & quick add ---------- */
+#channel-table {
+    height: 1fr;
+}
+
+.toolbar {
+    height: auto;
+    padding: 0 1;
+}
+
+.toolbar Button {
+    margin-right: 1;
+    min-width: 10;
+}
+
+#quick-add {
+    height: auto;
+    padding: 0 1;
+    background: $boost;
+}
+
+#qa-keywords {
+    width: 3fr;
+}
+
+#qa-countries {
+    width: 1fr;
+}
+
+#qa-max {
+    width: 14;
+}
+
+#quick-add Button {
+    margin-left: 1;
+}

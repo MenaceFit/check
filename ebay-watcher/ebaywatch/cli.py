@@ -244,9 +244,13 @@ async def _doctor(config: Config, countries: list[str], keywords: str) -> int:
 
     n = config.notifications
     console.print("\n[bold]Notifications[/]")
-    console.print(f"  Discord  : {'configuré' if n.discord_webhook_url else 'non configuré'}")
-    console.print(f"  Telegram : {'configuré' if n.telegram_bot_token and n.telegram_chat_id else 'non configuré'}")
-    console.print("  (python -m ebaywatch test-notify pour envoyer un message de test)\n")
+    if not n.channels:
+        console.print("  aucun canal (onglet ③ Notifications dans l'interface, ou add-discord / add-telegram)")
+    for channel in n.channels:
+        state = "actif" if channel.enabled and channel.complete else "désactivé"
+        scope = ", ".join(channel.searches) if channel.searches else "toutes les recherches"
+        console.print(f"  {channel.kind.capitalize():<8} « {channel.name} » — {channel.destination} — {state} — {scope}")
+    console.print("  (test-notify pour envoyer un message de test sur chaque canal)\n")
     if ok:
         console.print("[bold green]✔ Tout fonctionne. Lance l'interface : run.bat (ou ./run.sh)[/]")
     elif blocked and backend == "html":
@@ -268,23 +272,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------- test-notify
 async def _test_notify(config: Config) -> int:
-    listing = Listing(item_id="0", market="fr", title="Test eBay Watcher — les notifications fonctionnent ✅",
-                      url="https://www.ebay.fr", price=1.0, currency="EUR", search_name="test",
-                      image_url="https://ir.ebaystatic.com/cr/v/c01/s_1x2.png")
+    from .notifiers import send_test
+
+    channels = config.notifications.active()
+    if not channels:
+        console.print("[yellow]Aucun canal actif : ajoute un webhook Discord ou un bot Telegram "
+                      "(onglet ③ Notifications, ou commandes add-discord / add-telegram).[/]")
+        return 1
+    status = 0
     async with httpx.AsyncClient(timeout=15) as client:
-        notifiers = build_notifiers(config.notifications, client)
-        if not notifiers:
-            console.print("[yellow]Aucun canal configuré (Discord / Telegram) dans config.toml.[/]")
-            return 1
-        status = 0
-        for notifier in notifiers:
-            try:
-                await notifier.send(listing)
-                console.print(f"[green]✔ {notifier.name} : message envoyé[/]")
-            except Exception as exc:  # noqa: BLE001
-                console.print(f"[red]✘ {notifier.name} : {exc}[/]")
-                status = 2
-        return status
+        for channel in channels:
+            ok, message = await send_test(channel, client)
+            console.print(f"[green]✔ {message}[/]" if ok else f"[red]✘ {message}[/]")
+            status = status if ok else 2
+    return status
 
 
 def cmd_test_notify(args: argparse.Namespace) -> int:
@@ -365,6 +366,87 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     return 2
 
 
+def _unique_name(base: str, existing: list[str]) -> str:
+    taken = {e.casefold() for e in existing}
+    name, n = base, 2
+    while name.casefold() in taken:
+        name, n = f"{base} {n}", n + 1
+    return name
+
+
+def cmd_add_discord(args: argparse.Namespace) -> int:
+    from .config import NotificationChannel
+    from .notifiers import send_test
+
+    config = load_config(args.config)
+    existing = [c.name for c in config.notifications.channels]
+    channel = NotificationChannel("discord", _unique_name(args.name or "Discord", existing),
+                                  webhook_url=args.webhook_url.strip(), searches=args.searches or [])
+    problem = channel.problem()
+    if problem:
+        console.print(f"[red]✘ {problem}[/]")
+        return 1
+    ok, message = asyncio.run(send_test(channel))
+    if not ok and not args.force:
+        console.print(f"[red]✘ {message}[/]\nRien n'a été enregistré (--force pour enregistrer quand même).")
+        return 2
+    config.notifications.channels.append(channel)
+    config.save()
+    console.print(f"[green]✔ {message}[/]\nCanal Discord « {channel.name} » enregistré.")
+    return 0
+
+
+def cmd_add_telegram(args: argparse.Namespace) -> int:
+    from .config import NotificationChannel
+    from .notifiers import send_test, telegram_detect_chats
+
+    config = load_config(args.config)
+    token = args.bot_token.strip()
+    chat_id = (args.chat_id or "").strip()
+    if not chat_id:
+        username, chats, error = asyncio.run(telegram_detect_chats(token))
+        if error or not chats:
+            console.print(f"[red]✘ {error or 'aucune conversation trouvée'}[/]")
+            if username:
+                console.print(f"Envoie un message (par ex. /start) à [bold]@{username}[/] sur Telegram, puis relance.")
+            return 2
+        chat_id = chats[0][0]
+        console.print(f"chat_id détecté : [bold]{chat_id}[/] — {chats[0][1]}")
+    existing = [c.name for c in config.notifications.channels]
+    channel = NotificationChannel("telegram", _unique_name(args.name or "Telegram", existing), bot_token=token,
+                                  chat_id=chat_id, searches=args.searches or [])
+    problem = channel.problem()
+    if problem:
+        console.print(f"[red]✘ {problem}[/]")
+        return 1
+    ok, message = asyncio.run(send_test(channel))
+    if not ok and not args.force:
+        console.print(f"[red]✘ {message}[/]\nRien n'a été enregistré (--force pour enregistrer quand même).")
+        return 2
+    config.notifications.channels.append(channel)
+    config.save()
+    console.print(f"[green]✔ {message}[/]\nCanal Telegram « {channel.name} » enregistré.")
+    return 0
+
+
+def cmd_add_search(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    try:
+        search = Search.from_dict({
+            "name": _unique_name(args.name or args.keywords, [s.name for s in config.searches]),
+            "keywords": args.keywords, "countries": args.countries,
+            "min_price": args.min_price, "max_price": args.max_price, "currency": args.currency,
+            "exclude": args.exclude or [],
+        })
+    except ConfigError as exc:
+        console.print(f"[red]{exc}[/]")
+        return 1
+    config.searches.append(search)
+    config.save()
+    console.print(f"[green]✔ Recherche « {search.name} » ajoutée[/] ({', '.join(search.countries)}).")
+    return 0
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     if args.config.exists() and not args.force:
         console.print(f"[yellow]{args.config} existe déjà (utilise --force pour l'écraser).[/]")
@@ -423,6 +505,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--client-id", help="App ID (sinon demandé)")
     p.add_argument("--client-secret", help="Cert ID (sinon demandé)")
     p.set_defaults(func=cmd_setup_api)
+
+    p = sub.add_parser("add-discord", help="ajoute un webhook Discord (testé avant d'être enregistré)")
+    p.add_argument("webhook_url")
+    p.add_argument("--name")
+    p.add_argument("--searches", nargs="*", help="seulement ces recherches (par défaut : toutes)")
+    p.add_argument("--force", action="store_true", help="enregistrer même si le message de test échoue")
+    p.set_defaults(func=cmd_add_discord)
+
+    p = sub.add_parser("add-telegram", help="ajoute un bot Telegram (chat_id détecté automatiquement)")
+    p.add_argument("bot_token")
+    p.add_argument("--chat-id", help="sinon détecté : envoie d'abord un message à ton bot")
+    p.add_argument("--name")
+    p.add_argument("--searches", nargs="*", help="seulement ces recherches (par défaut : toutes)")
+    p.add_argument("--force", action="store_true", help="enregistrer même si le message de test échoue")
+    p.set_defaults(func=cmd_add_telegram)
+
+    p = sub.add_parser("add-search", help="ajoute une recherche (mots-clés)")
+    p.add_argument("keywords")
+    p.add_argument("-c", "--countries", nargs="+", default=["fr"], help=countries_help)
+    p.add_argument("--name")
+    p.add_argument("--min-price", type=float)
+    p.add_argument("--max-price", type=float)
+    p.add_argument("--currency", default="EUR")
+    p.add_argument("--exclude", nargs="*")
+    p.set_defaults(func=cmd_add_search)
 
     p = sub.add_parser("selftest", help="vérifie toute la chaîne sur cet ordinateur (sans Internet)")
     p.set_defaults(func=cmd_selftest)

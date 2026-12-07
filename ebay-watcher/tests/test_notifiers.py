@@ -98,14 +98,21 @@ async def test_telegram_without_image_and_errors():
 
 
 def test_build_notifiers():
+    from ebaywatch.config import NotificationChannel
+
     async def run():
         async with httpx.AsyncClient() as c:
             assert build_notifiers(NotificationSettings(), c) == []
-            both = build_notifiers(NotificationSettings(discord_webhook_url="https://discord.com/api/webhooks/1/x",
-                                                        telegram_bot_token="t", telegram_chat_id="1"), c)
-            assert [n.name for n in both] == ["discord", "telegram"]
-            only_token = build_notifiers(NotificationSettings(telegram_bot_token="t"), c)
-            assert only_token == []
+            settings = NotificationSettings(channels=[
+                NotificationChannel("discord", "Serveur", webhook_url="https://discord.com/api/webhooks/1/x"),
+                NotificationChannel("telegram", "Tel", bot_token="t", chat_id="1"),
+                NotificationChannel("telegram", "Incomplet", bot_token="t"),            # no chat_id: skipped
+                NotificationChannel("discord", "Off", webhook_url="https://discord.com/api/webhooks/2/y",
+                                    enabled=False),                                     # disabled: skipped
+            ])
+            built = build_notifiers(settings, c)
+            assert [(n.name, n.label) for n in built] == [("discord", "Discord « Serveur »"),
+                                                          ("telegram", "Telegram « Tel »")]
 
     asyncio.run(run())
 

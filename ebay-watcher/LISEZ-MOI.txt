@@ -60,32 +60,49 @@ correspondant à tes mots-clés est publiée (France, Royaume-Uni, Allemagne, et
 --------------------------------------------------------------------------------
  Double-clique sur :   1 - Lancer eBay Watcher.bat
 
- Dans l'interface :
-   A  = ajouter une recherche (mots-clés, pays, prix min/max, mots exclus)
-   2  = onglet Recherches  (E modifier, T activer/désactiver, D supprimer)
-   P  = réglages (intervalle, Discord, Telegram)
-   K  = clés de l'API eBay
-   N  = envoyer une notification de test
-   O ou Entrée = ouvrir l'annonce sélectionnée dans le navigateur
+ AJOUTER DES MOTS-CLÉS : onglet 2 (Recherches). En haut, tape tes mots-clés
+ (ex : nintendo switch oled), les pays (ex : fr uk de), un prix max si tu veux,
+ puis Entrée. La surveillance démarre aussitôt. Si ces mots-clés sont déjà
+ surveillés, la recherche existante est réutilisée (pas de doublon).
+ Astuces : -mot pour exclure, (ps5, xbox) pour l'un OU l'autre,
+           "phrase exacte". PS5 = PS 5 = PlayStation 5 (reconnu automatiquement).
+
+ Touches :
+   1 2 3 4 = onglets Annonces / Recherches / Notifications / Journal
+   A  = ajouter une recherche avec toutes les options (prix min, exclus, état...)
+   Entrée sur une recherche = la modifier   T = activer/désactiver   D = supprimer
+   P  = réglages (intervalle, bip)          K = clés de l'API eBay
+   N  = envoyer une notification de test sur tous les canaux
+   O ou Entrée sur une annonce = l'ouvrir dans le navigateur
    S  = marche / arrêt        Q = quitter
 
  Au lancement, les annonces DÉJÀ en ligne s'affichent en GRIS (aperçu, sans
  alerte) : c'est la preuve que le bot reçoit bien les annonces. Ensuite, chaque
  NOUVELLE annonce apparaît en haut, en clair, avec un bip et une notification.
 
- Tes recherches sont aussi modifiables à la main dans le fichier config.toml
- (créé au premier lancement) ; appuie sur R dans l'interface pour recharger.
-
 
 --------------------------------------------------------------------------------
- RECEVOIR LES ALERTES SUR TON TÉLÉPHONE (optionnel)
+ RECEVOIR LES ALERTES SUR DISCORD / TELEGRAM   (onglet 3 « Notifications »)
 --------------------------------------------------------------------------------
- Discord  : salon > Modifier > Intégrations > Webhooks > Nouveau > Copier l'URL,
-            puis touche P dans l'interface et colle l'URL.
- Telegram : crée un bot avec @BotFather (tu obtiens un token), écris-lui un
-            message, récupère ton chat_id avec @userinfobot, puis touche P.
- Vérifie avec :  5 - Tester les notifications.bat
+ Tu peux ajouter autant de Discord et de Telegram que tu veux, et choisir pour
+ chacun les recherches qu'il reçoit (rien de coché = toutes).
 
+ DISCORD : bouton « + Discord »
+   1. Sur ton serveur : clic droit sur le salon > Modifier le salon >
+      Intégrations > Webhooks > Nouveau webhook > Copier l'URL du webhook.
+   2. Colle l'URL, clique « Tester » : un message apparaît dans le salon.
+   3. « Enregistrer ».
+
+ TELEGRAM : bouton « + Telegram »
+   1. Dans Telegram, ouvre @BotFather, envoie /newbot, choisis un nom :
+      il te donne un TOKEN (ex. 123456789:AAH...).
+   2. Colle le token. Ouvre ton nouveau bot dans Telegram et envoie-lui
+      un message (ex. /start). Pour un groupe : ajoute le bot au groupe et
+      écris un message dans le groupe.
+   3. Clique « Détecter mon chat_id » (rempli automatiquement), puis
+      « Tester » : le bot t'envoie un message. Puis « Enregistrer ».
+
+ Dans l'onglet : Modifier, Tester, Activer/désactiver, Supprimer.
 
 --------------------------------------------------------------------------------
  EN CAS DE PROBLÈME

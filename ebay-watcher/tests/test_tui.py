@@ -184,24 +184,14 @@ async def test_settings_validation_and_save(tmp_path):
         assert "interval" in str(screen.query_one("#settings-error", Static).render())
 
         screen.query_one("#s-interval", Input).value = "30"
-        screen.query_one("#s-discord", Input).value = "https://example.com/hook"
-        await pilot.press("ctrl+s")
-        await settle(pilot)
-        assert "discord" in str(screen.query_one("#settings-error", Static).render()).lower()
-
-        screen.query_one("#s-discord", Input).value = "https://discord.com/api/webhooks/123/abc"
-        screen.query_one("#s-tg-token", Input).value = "123:ABC"
-        screen.query_one("#s-tg-chat", Input).value = "42"
         await pilot.press("ctrl+s")
         await settle(pilot)
         assert not isinstance(app.screen, SettingsScreen)
         status = str(app.query_one("#status", Static).render())
-        assert "Discord ✓" in status and "Telegram ✓" in status and "30 s" in status
+        assert "30 s" in status and "Discord ✗" in status
 
     saved = Config.load(path)
     assert saved.general.interval_seconds == 30
-    assert saved.notifications.discord_webhook_url.endswith("/abc")
-    assert saved.notifications.telegram_chat_id == "42"
     assert len(saved.searches) == 2                                # searches untouched
 
 
@@ -307,7 +297,7 @@ async def test_blocked_html_shows_api_hint(tmp_path):
         assert all(t.state.value == "bloqué" for t in app.runtime.engine.targets)
         hints = [m for m, kw in notes if "Appuie sur K" in m]
         assert len(hints) == 1                                     # shown once, not spammed
-        await pilot.press("3")                                     # Journal tab (rendered when visible)
+        await pilot.press("4")                                     # Journal tab (rendered when visible)
         await settle(pilot, 4)
         log_text = "\n".join(str(line) for line in app.query_one("#log-view").lines)
         assert "API officielle" in log_text

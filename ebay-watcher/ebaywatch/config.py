@@ -275,30 +275,118 @@ class ApiSettings:
         return None
 
 
+DISCORD_WEBHOOK_RE = re.compile(
+    r"^https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+/?$"
+)
+TELEGRAM_TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
+TELEGRAM_CHAT_RE = re.compile(r"^(?:-?\d+|@[A-Za-z][A-Za-z0-9_]{4,})$")
+CHANNEL_KINDS = ("discord", "telegram")
+
+
 @dataclass(slots=True)
-class NotificationSettings:
-    sound: bool = True
-    discord_webhook_url: str = ""
-    telegram_bot_token: str = ""
-    telegram_chat_id: str = ""
+class NotificationChannel:
+    """One place where alerts are sent: a Discord webhook or a Telegram chat."""
+
+    kind: str                                   # "discord" | "telegram"
+    name: str
+    webhook_url: str = ""                       # discord
+    bot_token: str = ""                         # telegram
+    chat_id: str = ""                           # telegram
+    enabled: bool = True
+    searches: list[str] = field(default_factory=list)   # search names; empty = every search
+
+    @property
+    def complete(self) -> bool:
+        if self.kind == "discord":
+            return bool(self.webhook_url)
+        return bool(self.bot_token and self.chat_id)
+
+    def accepts(self, search_name: str) -> bool:
+        if not self.searches:
+            return True
+        key = search_name.strip().casefold()
+        return any(s.strip().casefold() == key for s in self.searches)
+
+    @property
+    def destination(self) -> str:
+        """Human readable, secret-free destination."""
+        if self.kind == "discord":
+            match = re.search(r"/webhooks/(\d+)/", self.webhook_url)
+            return f"webhook n° …{match.group(1)[-6:]}" if match else (self.webhook_url[:40] or "—")
+        return f"chat {self.chat_id}" if self.chat_id else "chat_id manquant"
+
+    def problem(self) -> str | None:
+        """Strict validation used by the interface before saving."""
+        if self.kind not in CHANNEL_KINDS:
+            return f"type de canal inconnu : {self.kind}"
+        if not self.name.strip():
+            return "donne un nom à ce canal"
+        if self.kind == "discord":
+            if not DISCORD_WEBHOOK_RE.match(self.webhook_url):
+                return ("l'URL du webhook Discord doit ressembler à "
+                        "https://discord.com/api/webhooks/123456789/abcDEF…")
+            return None
+        if not TELEGRAM_TOKEN_RE.match(self.bot_token):
+            return "le token du bot Telegram doit ressembler à 123456789:AAH… (donné par @BotFather)"
+        if not TELEGRAM_CHAT_RE.match(self.chat_id):
+            return "chat_id invalide : un nombre (ex. 123456789 ou -100123…) ou @nomdecanal"
+        return None
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "NotificationSettings":
-        discord = data.get("discord", {}) or {}
-        telegram = data.get("telegram", {}) or {}
+    def from_dict(cls, data: dict[str, Any], index: int = 0) -> "NotificationChannel":
+        kind = str(data.get("type", data.get("kind", "")) or "").strip().lower()
+        if kind not in CHANNEL_KINDS:
+            raise ConfigError(f"[[notifications.channels]] n°{index + 1} : type doit être « discord » ou « telegram »")
         return cls(
-            sound=bool(data.get("sound", True)),
-            discord_webhook_url=str(discord.get("webhook_url", "") or "").strip(),
-            telegram_bot_token=str(telegram.get("bot_token", "") or "").strip(),
-            telegram_chat_id=str(telegram.get("chat_id", "") or "").strip(),
+            kind=kind,
+            name=str(data.get("name") or f"{kind.capitalize()} {index + 1}").strip(),
+            webhook_url=str(data.get("webhook_url", "") or "").strip(),
+            bot_token=_clean_key(data.get("bot_token", "")),
+            chat_id=str(data.get("chat_id", "") or "").strip(),
+            enabled=bool(data.get("enabled", True)),
+            searches=_as_list(data.get("searches"), "searches"),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "sound": self.sound,
-            "discord": {"webhook_url": self.discord_webhook_url},
-            "telegram": {"bot_token": self.telegram_bot_token, "chat_id": self.telegram_chat_id},
-        }
+        d: dict[str, Any] = {"type": self.kind, "name": self.name, "enabled": self.enabled}
+        if self.kind == "discord":
+            d["webhook_url"] = self.webhook_url
+        else:
+            d["bot_token"] = self.bot_token
+            d["chat_id"] = self.chat_id
+        if self.searches:
+            d["searches"] = list(self.searches)
+        return d
+
+
+@dataclass(slots=True)
+class NotificationSettings:
+    sound: bool = True
+    channels: list[NotificationChannel] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "NotificationSettings":
+        raw = data.get("channels", []) or []
+        if not isinstance(raw, list):
+            raise ConfigError("[[notifications.channels]] doit être une liste")
+        channels = [NotificationChannel.from_dict(c, i) for i, c in enumerate(raw)]
+        # Older config files: a single [notifications.discord] / [notifications.telegram].
+        discord = data.get("discord", {}) or {}
+        telegram = data.get("telegram", {}) or {}
+        legacy_url = str(discord.get("webhook_url", "") or "").strip()
+        if legacy_url and all(c.webhook_url != legacy_url for c in channels):
+            channels.append(NotificationChannel("discord", "Discord", webhook_url=legacy_url))
+        token = _clean_key(telegram.get("bot_token", ""))
+        chat = str(telegram.get("chat_id", "") or "").strip()
+        if token and chat and all((c.bot_token, c.chat_id) != (token, chat) for c in channels):
+            channels.append(NotificationChannel("telegram", "Telegram", bot_token=token, chat_id=chat))
+        return cls(sound=bool(data.get("sound", True)), channels=channels)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"sound": self.sound, "channels": [c.to_dict() for c in self.channels]}
+
+    def active(self, kind: str | None = None) -> list[NotificationChannel]:
+        return [c for c in self.channels if c.enabled and c.complete and (kind is None or c.kind == kind)]
 
 
 @dataclass(slots=True)
